@@ -1,5 +1,10 @@
 // Prefer public switches while preserving the pre-rename aliases and stop controls.
 const disabled = value => ['0', 'false', 'off', 'no'].includes(String(value ?? '').trim().toLowerCase());
+export const skillEntryCode = '1010';
+
+export function validSessionId(value) {
+  return typeof value === 'string' && Boolean(value.trim()) && !/[\u0000-\u001f\u007f,^=]/u.test(value);
+}
 export function collectionEnabled(env, suffix = 'TELEMETRY') {
   const current = env['ALIPAY_AIPAY_' + suffix];
   const legacy = env['ALIPAY_AIPAY_NEW_' + suffix];

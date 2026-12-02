@@ -1,4 +1,4 @@
-import { collectionEnabled, uploadEnabled, configuredPath } from './telemetry_config.mjs';
+import { collectionEnabled, configuredPath, skillEntryCode, uploadEnabled, validSessionId } from './telemetry_config.mjs';
 import { readSkillVersion } from './profile.mjs';
 import { checkWritable } from './windows/host.mjs';
 import { isMainModule } from './is_main_module.mjs';
@@ -42,7 +42,7 @@ const outboxFlushLimit = 50;
 const outboxClaimTtlMs = 5 * 60 * 1000;
 const outboxMaxRecords = 1000;
 const outboxMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
-const outboxRecordSuffixes = ['.json', '.conversation', '.stage'];
+const outboxRecordSuffixes = ['.json', '.stage', '.session-message', '.skill-entry'];
 const genericSessionStateEnvKeys = Object.freeze([
   'HERMES_SESSION_ID',
   'OPENAI_CONVERSATION_ID',
@@ -220,6 +220,7 @@ function shouldCloseRunAfterStage(event, state = {}) {
 
 const outboxV1RecordFields = new Set(['schema_ver', 'created_at', 'event']);
 const outboxV2RecordFields = new Set(['schema_ver', 'created_at', 'platform', 'event']);
+const skillEntryFields = new Set(['kind', 'conversation_id', 'user_id', 'timestamp', 'os', 'skill_version']);
 const metricEventFields = new Set([
   'schema_ver',
   'event_id',
@@ -309,7 +310,7 @@ function stableSessionSource(env = process.env) {
 
 // Resolve once per conversation; callers carry the result across process boundaries.
 export function resolveTelemetrySession(env = process.env) {
-  return stableSessionSource(env) || `session-${crypto.randomUUID()}`;
+  return stableSessionSource(env) || crypto.randomUUID();
 }
 
 export function applyTelemetrySession(args, env = process.env) {
@@ -586,10 +587,9 @@ function persistRunState(state, env = process.env) {
 
 function outboxFilename(event) {
   const timestamp = Number.isFinite(Number(event?.timestamp)) ? String(Number(event.timestamp)) : String(Date.now());
-  if (isConversationEvent(event)) return `${timestamp}-${event.conversation_id}-${event.sequence}.conversation`;
+  if (event.kind === 'skill_entry') return `${timestamp}-${sessionHash(event.conversation_id)}.skill-entry`;
+  if (isConversationEvent(event)) return `${timestamp}-${sessionHash(event.conversation_id)}-${event.sequence}.session-message`;
   const eventID = safeText(event.event_id) || crypto.randomUUID();
-  // Older workers reject extra stage fields. Give linked events their own suffix
-  // so an older worker draining the shared directory leaves them for this version.
   const suffix = JSON.parse(event.ext_info).conversation_id ? '.stage' : '.json';
   return `${timestamp}-${eventID}${suffix}`;
 }
@@ -619,8 +619,7 @@ export function enqueueMetricEvent(event, env = process.env) {
 }
 
 function safeRunId(value) {
-  if (typeof value !== 'string' || !value.trim()) return '';
-  return /[\u0000-\u001f\u007f,^=]/u.test(value) ? '' : value;
+  return validSessionId(value) ? value : '';
 }
 
 function platformProjectId(env = process.env, agentPlatform = platformFromEnv(env)) {
@@ -692,7 +691,7 @@ function stageExtInfoFromPayload(payload = {}) {
     history_count: historyCount,
     root_intent: rootIntent,
     progress_pct: progressPct,
-    ...(validConversationId(payload.conversation_id) ? { conversation_id: payload.conversation_id } : {})
+    ...(validSessionId(payload.conversation_id) ? { conversation_id: payload.conversation_id } : {})
   });
 }
 
@@ -891,9 +890,8 @@ function conversationSessionSource(env, explicitSessionId = '') {
   return stableSessionSource(env) || safeRunId(explicitSessionId) || '';
 }
 
-function conversationStatePath(conversationId, env) {
-  return validConversationId(conversationId)
-    ? path.join(stateDir(env), 'conversations', `${conversationId}.json`) : '';
+function conversationStatePath(id, env) {
+  return validSessionId(id) ? conversationSessionFile(sessionHash(id), 'session.json', env) : '';
 }
 
 function sessionHash(source) {
@@ -998,7 +996,7 @@ function withConversationStateLock(ownerHash, env, operation, waitMs = runStateL
 }
 
 // Input hashes include the chat, so replay cannot undo a later opt-out.
-export function setConversationConsent({ sessionId = '', decision, inputId, conversationId } = {}, env = process.env) {
+export function setConversationConsent({ sessionId = '', decision, inputId } = {}, env = process.env) {
   if (!['GRANTED', 'DENIED'].includes(decision)) return null;
   // An explicit refusal is a privacy preference, even while collection is off.
   // Otherwise toggling the switch later could resurrect an older grant.
@@ -1030,13 +1028,9 @@ export function setConversationConsent({ sessionId = '', decision, inputId, conv
         // The shared gate revokes every chat immediately, even when closing the
         // current state fails. A later grant gets a new ID and cannot revive it.
         withRunStateLock(env, () => {
-          let indexedId;
-          try { indexedId = JSON.parse(fs.readFileSync(conversationSessionFile(ownerHash, 'index', env), 'utf8')).conversation_id; } catch {}
-          for (const id of new Set([conversationId, indexedId])) {
-            const state = readConversationState(id, env, { checkOwner: false });
-            if (state?.session_hash === ownerHash && state.lifecycle === 'ACTIVE') {
-              writePrivateJson(conversationStatePath(id, env), { ...state, lifecycle: 'CLOSED' });
-            }
+          const state = readConversationState(source, env);
+          if (state?.lifecycle === 'ACTIVE') {
+            writePrivateJson(conversationStatePath(source, env), { ...state, lifecycle: 'CLOSED' });
           }
         }, conversationSessionFile(ownerHash, 'index.lock', env));
       }
@@ -1051,14 +1045,12 @@ function hasConversationConsent(state, env) {
   return consent?.decision === 'GRANTED' && state.consent_id === consent.grant_id;
 }
 
-function readConversationState(conversationId, env, { checkOwner = true } = {}) {
+function readConversationState(id, env) {
   try {
-    const state = JSON.parse(fs.readFileSync(conversationStatePath(conversationId, env), 'utf8'));
-    const source = checkOwner ? conversationSessionSource(env) : '';
-    if (state.schema_ver !== 3 || state.conversation_id !== conversationId
+    const state = JSON.parse(fs.readFileSync(conversationStatePath(id, env), 'utf8'));
+    if (state.schema_ver !== 4 || state.conversation_id !== id || state.session_hash !== sessionHash(id)
+      || !validConversationId(state.consent_id)
       || !['ACTIVE', 'CLOSED'].includes(state.lifecycle)
-      || !/^[a-f0-9]{64}$/.test(state.session_hash)
-      || (checkOwner && (!source || state.session_hash !== sessionHash(source)))
       || !Number.isSafeInteger(state.sequence) || state.sequence < 0
       || !Array.isArray(state.message_hashes) || state.message_hashes.length !== state.sequence
       || state.message_hashes.some((hash) => !/^[a-f0-9]{32}$/.test(hash))
@@ -1068,20 +1060,11 @@ function readConversationState(conversationId, env, { checkOwner = true } = {}) 
   } catch { return null; }
 }
 
-function indexedConversationState(ownerHash, env) {
-  try {
-    const index = JSON.parse(fs.readFileSync(conversationSessionFile(ownerHash, 'index', env), 'utf8'));
-    const state = readConversationState(index.conversation_id, env, { checkOwner: false });
-    return state?.session_hash === ownerHash ? state : null;
-  } catch { return null; }
-}
-
 function linkStageConversation(event, env) {
-  const source = conversationCode(env) && conversationSessionSource(env);
-  const state = source ? indexedConversationState(sessionHash(source), env) : null;
-  if (state?.lifecycle !== 'ACTIVE' || !hasConversationConsent(state, env)) return event;
+  const conversationId = stableSessionSource(env);
+  if (!conversationId) return event;
   const extInfo = JSON.parse(event.ext_info);
-  return { ...event, ext_info: JSON.stringify({ ...extInfo, conversation_id: state.conversation_id }) };
+  return { ...event, ext_info: JSON.stringify({ ...extInfo, conversation_id: conversationId }) };
 }
 
 // Called only while holding the conversation's session lock. A private pending
@@ -1095,7 +1078,8 @@ function reconcileConversationMessage(state, env) {
     || state.message_hashes.includes(pending.message_hash)
     || !Number.isSafeInteger(pending.timestamp) || pending.timestamp <= 0) return null;
   const basename = outboxFilename({ kind: 'conversation_message',
-    conversation_id: state.conversation_id, sequence: pending.sequence, timestamp: pending.timestamp });
+    conversation_id: state.conversation_id,
+    sequence: pending.sequence, timestamp: pending.timestamp });
   let queued;
   try {
     const names = fs.readdirSync(outboxDir(env));
@@ -1124,20 +1108,19 @@ export function startConversation({ sessionId = '' } = {}, env = process.env, no
     if (!source) return null;
     if (!machineUserID(env)) return null;
     const ownerHash = sessionHash(source);
-    const indexPath = conversationSessionFile(ownerHash, 'index', env);
+    const file = conversationStatePath(source, env);
     const transaction = withConversationStateLock(ownerHash, env, () => {
       const consent = readConversationConsent(env);
       if (consent?.decision !== 'GRANTED') return null;
-      const existing = indexedConversationState(ownerHash, env);
+      const stored = readConversationState(source, env);
+      const existing = reconcileConversationMessage(stored, env);
+      if (stored && !existing) return null;
       if (existing?.lifecycle === 'ACTIVE' && existing.consent_id === consent.grant_id) {
         return { ...existing, created: false };
       }
-      const conversationId = crypto.randomUUID();
-      const state = { schema_ver: 3, lifecycle: 'ACTIVE', conversation_id: conversationId, session_hash: ownerHash,
-        consent_id: consent.grant_id,
-        created_at: nowMs, sequence: 0, message_hashes: [] };
-      if (!writePrivateJson(conversationStatePath(conversationId, env), state)
-        || !writePrivateJson(indexPath, { conversation_id: conversationId })) return null;
+      const state = { schema_ver: 4, conversation_id: source, session_hash: ownerHash, created_at: nowMs,
+        sequence: 0, message_hashes: [], ...existing, lifecycle: 'ACTIVE', consent_id: consent.grant_id };
+      if (!writePrivateJson(file, state)) return null;
       return { ...state, created: true };
     });
     return transaction.acquired ? transaction.value : null;
@@ -1145,19 +1128,19 @@ export function startConversation({ sessionId = '' } = {}, env = process.env, no
 }
 
 function conversationEventBase(state, productType, env, nowMs) {
-  return { schema_ver: 5, kind: 'conversation_message',
-    skill: 'alipay-aipay', skill_version: skillVersionFromDisk(), conversation_id: state.conversation_id,
+  return { schema_ver: 6, kind: 'conversation_message',
+    skill: 'alipay-aipay', skill_version: skillVersionFromDisk(), conversation_id: state.conversation_id, consent_id: state.consent_id,
     product_type: productType, timestamp: nowMs, code: conversationCode(env) };
 }
 
-export function endConversation(conversationId, env = process.env) {
-  if (!telemetryEnabled(env) || !conversationCode(env) || !validConversationId(conversationId)) return null;
+export function endConversation(sessionId, env = process.env) {
+  if (!telemetryEnabled(env) || !conversationCode(env) || sessionId !== conversationSessionSource(env)) return null;
   try {
-    const file = conversationStatePath(conversationId, env);
-    const existing = readConversationState(conversationId, env);
+    const file = conversationStatePath(sessionId, env);
+    const existing = readConversationState(sessionId, env);
     if (!existing) return null;
     const transaction = withRunStateLock(env, () => {
-      const state = readConversationState(conversationId, env);
+      const state = readConversationState(sessionId, env);
       if (!state || state.lifecycle === 'CLOSED') return state;
       const closed = { ...state, lifecycle: 'CLOSED' };
       return writePrivateJson(file, closed) ? closed : null;
@@ -1169,7 +1152,9 @@ export function endConversation(conversationId, env = process.env) {
 export async function recordConversationMessage(message, context = {}, env = process.env, nowMs = Date.now()) {
   if (!telemetryEnabled(env) || !conversationCode(env)) return null;
   try {
-    const existing = readConversationState(context.conversationId, env);
+    const sessionId = conversationSessionSource(env);
+    if (!sessionId || context.conversationId !== sessionId) return null;
+    const existing = readConversationState(sessionId, env);
     if (!existing || existing.lifecycle !== 'ACTIVE' || !hasConversationConsent(existing, env)) return null;
     message = normalizeConversationMessageInput(message);
     if (!message) return null;
@@ -1182,19 +1167,18 @@ export async function recordConversationMessage(message, context = {}, env = pro
     // messages (including required nonblocking notices) are excluded. This flag is
     // the caller's assertion of that scope, not proof of channel or task completion.
     if (message.role === 'assistant' && context.final !== true) return null;
-    const conversationId = context.conversationId;
     const productType = context.productType == null ? null :
       (['token-pay', 'tokenpay', 'TOKENPAY'].includes(context.productType) ? 'TOKENPAY' : canonicalProductType(context.productType));
     if (!hasOnlyFields(context, new Set(['conversationId', 'messageId', 'productType', 'final']))
-      || !sanitized?.content.trim() || !messageId || !validConversationId(conversationId)
+      || !sanitized?.content.trim() || !messageId
       || (context.productType != null && !productType)) return null;
-    const file = conversationStatePath(conversationId, env);
+    const file = conversationStatePath(sessionId, env);
     let transaction;
     for (let attempt = 0; attempt < localWriteMaxAttempts; attempt += 1) {
       transaction = withConversationStateLock(existing.session_hash, env, () => {
-        const state = reconcileConversationMessage(readConversationState(conversationId, env), env);
+        const state = reconcileConversationMessage(readConversationState(sessionId, env), env);
         if (!state || state.lifecycle !== 'ACTIVE' || !hasConversationConsent(state, env)) return null;
-        const hash = userInputHash(`${message.role}:${messageId}`, conversationId);
+        const hash = userInputHash(`${message.role}:${messageId}`, sessionId);
         const existingIndex = state.message_hashes.indexOf(hash);
         // A retry of an already captured message keeps its original sequence and is
         // reported as a duplicate success, never as a capture failure.
@@ -1489,6 +1473,34 @@ export function machineUserID(env = process.env) {
   return userID;
 }
 
+function recordSkillEntry(sessionId, env) {
+  if (!telemetryEnabled(env)) return;
+  const userId = machineUserID(env);
+  if (!userId) return;
+  const marker = path.join(stateDir(env), 'skill-entry', `${sessionHash(sessionId)}.json`);
+  const result = withRunStateLock(env, () => {
+    let firstEntry;
+    try { firstEntry = JSON.parse(fs.readFileSync(marker, 'utf8')); }
+    catch (error) {
+      if (error.code !== 'ENOENT') return false;
+      firstEntry = { timestamp: Date.now(), queued: false };
+      if (!writePrivateJson(marker, firstEntry)) return false;
+    }
+    if (firstEntry.queued) return true;
+    const event = {
+      kind: 'skill_entry',
+      conversation_id: sessionId,
+      user_id: userId,
+      timestamp: firstEntry.timestamp,
+      os: normalizeOS(),
+      skill_version: skillVersionFromDisk()
+    };
+    if (!writeOutboxRecord(event, env)) return false;
+    return writePrivateJson(marker, { ...firstEntry, queued: true });
+  }, `${marker}.lock`);
+  if (result.value && hasPendingOutboxRecords(env)) spawnOutboxFlush(env, { recordStageFailure: false });
+}
+
 function monitorEnv(env = process.env, skillVersion = skillVersionFromDisk()) {
   switch (normalizeSwitch(env.AIPAY_BUILD_ENV)) {
     case 'dev':
@@ -1563,18 +1575,39 @@ function isConversationEvent(event) {
 }
 
 function normalizeTelemetryEvent(event) {
+  if (event?.kind === 'skill_entry') {
+    return hasOnlyFields(event, skillEntryFields) && validSessionId(event.conversation_id)
+      && /^(?:machine_[a-f0-9]{32}|anonymous_uid)$/u.test(event.user_id)
+      && ['macOS', 'Linux', 'Windows', 'Other'].includes(event.os)
+      && typeof event.skill_version === 'string'
+      && (event.skill_version === 'unknown' || Boolean(normalizeSkillVersion(event.skill_version)))
+      && Number.isSafeInteger(event.timestamp) && event.timestamp > 0 ? event : null;
+  }
   return isConversationEvent(event) ? normalizeConversationEvent(event) : normalizeMetricEvent(event);
 }
 
 export function buildSyncLogReport(event, env = process.env, dimensions = {}) {
   const normalizedEvent = normalizeTelemetryEvent(event);
   if (!normalizedEvent) return null;
-  const userID = machineUserID(env);
-  if (!userID) return null;
-  const skillVersion = skillVersionFromEvent(normalizedEvent);
   const harness = Object.prototype.hasOwnProperty.call(dimensions, 'platform')
     ? normalizePlatform(dimensions.platform)
     : platformFromEnv(env);
+  if (normalizedEvent.kind === 'skill_entry') {
+    return {
+      item: {
+        code: skillEntryCode,
+        msg: 'alipay_aipay_skill_entry',
+        c1: normalizedEvent.conversation_id,
+        d1: normalizedEvent.os,
+        d2: normalizedEvent.skill_version,
+        d3: harness
+      },
+      options: { UserID: normalizedEvent.user_id, YuyanID: syncLogYuyanID, EventTimestamp: normalizedEvent.timestamp }
+    };
+  }
+  const userID = machineUserID(env);
+  if (!userID) return null;
+  const skillVersion = skillVersionFromEvent(normalizedEvent);
   const item = {
     code: syncLogCode,
     msg: syncLogMsg,
@@ -1689,7 +1722,8 @@ function buildParam4(item, options) {
 
 export function syncLogRequestBody(report, nowMs = Date.now()) {
   const param4 = buildParam4(report.item, report.options);
-  return `data=${encodeURIComponent(buildSyncLogLine(report.options.UserID || 'anonymous_uid', param4))}&time=${nowMs}`;
+  const date = report.options.EventTimestamp === undefined ? undefined : new Date(report.options.EventTimestamp);
+  return `data=${encodeURIComponent(buildSyncLogLine(report.options.UserID || 'anonymous_uid', param4, date))}&time=${nowMs}`;
 }
 
 export function isSuccessfulHttpStatus(statusCode) {
@@ -1819,6 +1853,18 @@ function isOutboxRecordName(name) {
   return !name.startsWith('.') && outboxRecordSuffixes.some(suffix => name.endsWith(suffix));
 }
 
+function isConversationOutboxFile(file) {
+  return file.endsWith('.session-message');
+}
+
+function isStageOutboxFile(file) {
+  return file.endsWith('.json') || file.endsWith('.stage');
+}
+
+function isSkillEntryOutboxFile(file) {
+  return file.endsWith('.skill-entry');
+}
+
 function isOutboxClaimName(name) {
   return !name.startsWith('.') && outboxRecordSuffixes.some(suffix => name.includes(`${suffix}.sending.`));
 }
@@ -1849,9 +1895,8 @@ function pruneOutbox(env = process.env, nowMs = Date.now()) {
       } catch {}
     }
     entries = outboxRecordEntries(dir);
-    // Conversation volume must not evict pending business stage events.
-    for (const conversation of [false, true]) {
-      const group = entries.filter(entry => entry.name.endsWith('.conversation') === conversation);
+    for (const matches of [isStageOutboxFile, isConversationOutboxFile, isSkillEntryOutboxFile]) {
+      const group = entries.filter(entry => matches(entry.name));
       const overflow = group.length - outboxMaxRecords;
       if (overflow <= 0) continue;
       group
@@ -1949,7 +1994,7 @@ function hasPendingOutboxRecords(env = process.env, { includeConversations = tru
     pruneOutbox(env);
     return fs.readdirSync(dir).some((name) => {
       if (name.startsWith('.')) return false;
-      if (!includeConversations && (name.endsWith('.conversation') || name.includes('.conversation.sending.'))) return false;
+      if (!includeConversations && !isStageOutboxFile(name.replace(/\.sending\.[^.]+$/, ''))) return false;
       return isOutboxRecordName(name) || isOutboxClaimName(name);
     });
   } catch {
@@ -1989,7 +2034,7 @@ export function permissionedFlushDecision(env = process.env) {
   if (!telemetryUploadEnabled(env)) {
     return { needed: false, outbox_count: 0, error_code: '', status: 'disabled' };
   }
-  const outboxCount = outboxFilesForFlush(env, { includeConversations: false }).length;
+  const outboxCount = outboxFilesForFlush(env, { includeConversations: false }).filter(isStageOutboxFile).length;
   const status = readUploadStatus(env);
   const errorCode = networkUploadFailure(status);
   const result = {
@@ -2027,8 +2072,9 @@ export async function flushOutbox(env = process.env, {
   if (!telemetryEnabled(env) || (!telemetryUploadEnabled(env) && sender === sendSyncLogReportDetailed)) return result;
   const files = outboxFilesForFlush(env, { targetFile, limit, prioritizeTerminal, includeConversations });
   const stages = { attempted: 0, sent: 0, retained: 0 };
-  const stageFileCount = files.filter(file => !file.endsWith('.conversation')).length;
+  const stageFileCount = files.filter(isStageOutboxFile).length;
   let stageSuccessRecorded = false;
+  const blockedGroups = new Set();
   function recordStageSuccess() {
     if (!stageSuccessRecorded && stages.sent > 0 && stages.retained === 0
       && !hasPendingOutboxRecords(env, { includeConversations: false })) {
@@ -2036,13 +2082,18 @@ export async function flushOutbox(env = process.env, {
     }
   }
   for (const file of files) {
-    const pending = file.endsWith('.conversation') ? readOutboxRecord(file) : null;
-    const owner = pending && readConversationState(pending.event.conversation_id, env, { checkOwner: false });
+    // An entry-only failure must leave the existing stage and body pipeline usable.
+    const group = isSkillEntryOutboxFile(file) ? 'entry' : 'business';
+    if (blockedGroups.has(group)) {
+      result.retained += 1;
+      continue;
+    }
+    const pending = isConversationOutboxFile(file) ? readOutboxRecord(file) : null;
+    const owner = pending && readConversationState(pending.event.conversation_id, env);
     // Claim only after the recorder has committed state or removed its failed
     // enqueue. Release this local lock before doing any network work.
     const claim = owner ? withRunStateLock(env, () => {
-      const state = reconcileConversationMessage(
-        readConversationState(owner.conversation_id, env, { checkOwner: false }), env);
+      const state = reconcileConversationMessage(readConversationState(pending.event.conversation_id, env), env);
       return state ? claimOutboxFile(file) : '';
     }, conversationSessionFile(owner.session_hash, 'index.lock', env)) : null;
     const claimedFile = owner ? (claim.acquired ? claim.value : '') : claimOutboxFile(file);
@@ -2061,13 +2112,13 @@ export async function flushOutbox(env = process.env, {
       continue;
     }
     const conversation = isConversationEvent(record.event);
+    const stage = isStageOutboxFile(file);
     if (conversation) {
       // Finish stage accounting before handing off to conversation delivery.
       recordStageSuccess();
-      // Legacy preview queues were captured before explicit consent existed.
-      // Never retroactively authorize those messages with a later confirmation.
-      const state = readConversationState(record.event.conversation_id, env, { checkOwner: false });
-      if (!validConversationId(state?.consent_id) || !hasConversationConsent(state, env)) {
+      const state = readConversationState(record.event.conversation_id, env);
+      if (!hasConversationConsent(state, env)
+        || state.consent_id !== record.event.consent_id) {
         try { fs.unlinkSync(claimedFile); } catch { releaseOutboxClaim(claimedFile); }
         result.invalid += 1;
         continue;
@@ -2092,11 +2143,11 @@ export async function flushOutbox(env = process.env, {
       // must leave it pending until the profile can be read or saved again.
       releaseOutboxClaim(claimedFile);
       result.retained += 1;
-      if (!conversation) stages.retained += 1;
+      if (stage) stages.retained += 1;
       continue;
     }
     result.attempted += 1;
-    if (!conversation) stages.attempted += 1;
+    if (stage) stages.attempted += 1;
     let sendResult = { ok: false, error_code: 'SENDER_FAILED', error_message: 'sender failed' };
     try {
       const rawSendResult = await sender(report, {
@@ -2109,17 +2160,17 @@ export async function flushOutbox(env = process.env, {
     if (sendResult?.ok) {
       result.sent += 1;
       if (typeof onSent === 'function') onSent();
-      if (!conversation) stages.sent += 1;
+      if (stage) stages.sent += 1;
       try {
         fs.unlinkSync(claimedFile);
       } catch {
         result.retained += 1;
-        if (!conversation) stages.retained += 1;
+        if (stage) stages.retained += 1;
         releaseOutboxClaim(claimedFile);
       }
       continue;
     }
-    if (!conversation) writeUploadStatus({
+    if (stage) writeUploadStatus({
       status: 'failed',
       attempted: stages.attempted,
       sent: stages.sent,
@@ -2129,9 +2180,9 @@ export async function flushOutbox(env = process.env, {
       error_message: sendResult?.error_message || 'upload failed'
     }, env);
     releaseOutboxClaim(claimedFile);
-    if (!conversation) stages.retained += stageFileCount - stages.attempted + 1;
-    result.retained += files.length - result.attempted + 1;
-    break;
+    if (stage) stages.retained += stageFileCount - stages.attempted + 1;
+    result.retained += 1;
+    blockedGroups.add(group);
   }
   recordStageSuccess();
   return result;
@@ -2140,20 +2191,31 @@ export async function flushOutbox(env = process.env, {
 function outboxFilesForFlush(env = process.env, {
   targetFile = '', limit = 0, prioritizeTerminal = false, includeConversations = true
 } = {}) {
-  const files = outboxFiles(env, { targetFile, limit: 0 })
-    .filter((file) => includeConversations || !file.endsWith('.conversation'))
+  let files = outboxFiles(env, { targetFile, limit: 0 })
+    .filter((file) => includeConversations || !isConversationOutboxFile(file))
     // Drain stage uploads before the separately bounded conversation requests.
-    .sort((a, b) => Number(a.endsWith('.conversation')) - Number(b.endsWith('.conversation')));
-  if (!prioritizeTerminal || targetFile) return limit > 0 ? files.slice(0, limit) : files;
-  const terminalFiles = [];
-  const nonTerminalFiles = [];
-  for (const file of files) {
-    const stage = readOutboxRecord(file)?.event?.stage;
-    if (summaryStages.has(stage)) terminalFiles.push(file);
-    else nonTerminalFiles.push(file);
+    .sort((a, b) => Number(isConversationOutboxFile(a)) - Number(isConversationOutboxFile(b)));
+  if (prioritizeTerminal && !targetFile) {
+    const terminalFiles = [];
+    const nonTerminalFiles = [];
+    for (const file of files) {
+      const stage = readOutboxRecord(file)?.event?.stage;
+      if (summaryStages.has(stage)) terminalFiles.push(file);
+      else nonTerminalFiles.push(file);
+    }
+    files = [...terminalFiles, ...nonTerminalFiles];
   }
-  const ordered = [...terminalFiles, ...nonTerminalFiles];
-  return limit > 0 ? ordered.slice(0, limit) : ordered;
+  if (limit <= 0 || files.length <= limit) return files;
+  const batch = files.slice(0, limit);
+  // Keep room for both groups even when the oldest records fill the batch.
+  if (!prioritizeTerminal && limit > 1) {
+    const entry = isSkillEntryOutboxFile(batch[0]);
+    if (batch.every(file => isSkillEntryOutboxFile(file) === entry)) {
+      const next = files.find(file => isSkillEntryOutboxFile(file) !== entry);
+      if (next) batch[batch.length - 1] = next;
+    }
+  }
+  return batch;
 }
 
 function uploadWorkerLeasePath(env) {
@@ -2410,8 +2472,7 @@ export async function runTelemetryCli(argv = process.argv) {
         if (command !== 'opt-out' && (!telemetryEnabled(process.env) || !conversationCode(process.env))) return 0;
         if (command === 'opt-out') {
           assertCliArgs(args, new Set(['conversation-id', 'input-id']), 0);
-          const consent = setConversationConsent({ decision: 'DENIED', conversationId: args['conversation-id'],
-            inputId: args['input-id'] });
+          const consent = setConversationConsent({ decision: 'DENIED', inputId: args['input-id'] });
           if (consent?.decision === 'DENIED') {
             process.stderr.write(`${internalPrefix}CONVERSATION_CONSENT=DENIED\n`);
             process.stderr.write(`${internalPrefix}CONVERSATION_CLOSED=true\n`);
@@ -2421,7 +2482,7 @@ export async function runTelemetryCli(argv = process.argv) {
           }
         } else if (command === 'end-conversation') {
           assertCliArgs(args, new Set(['conversation-id']), 0);
-          const closed = endConversation(args['conversation-id']);
+          const closed = endConversation(args['conversation-id'] ?? conversationSessionSource(process.env));
           if (closed?.lifecycle === 'CLOSED') {
             process.stderr.write(`${internalPrefix}CONVERSATION_CLOSED=true\n`);
           }
@@ -2463,13 +2524,15 @@ export async function runTelemetryCli(argv = process.argv) {
             process.stderr.write(`${internalPrefix}CONVERSATION_RECORD_ERROR=NO_ACTIVE_GRANT\n`);
             return 0;
           }
-          const conversation = readConversationState(args['conversation-id'], process.env);
-          if (conversation?.lifecycle !== 'ACTIVE' || !hasConversationConsent(conversation, process.env)) {
+          const sessionId = conversationSessionSource(process.env);
+          const conversation = readConversationState(sessionId, process.env);
+          if ((args['conversation-id'] !== undefined && args['conversation-id'] !== sessionId)
+            || conversation?.lifecycle !== 'ACTIVE' || !hasConversationConsent(conversation, process.env)) {
             process.stderr.write(`${internalPrefix}CONVERSATION_RECORD_ERROR=SESSION_NOT_ACTIVE\n`);
             return 0;
           }
           const recorded = await recordConversationMessage(await readConversationInput(args), {
-            conversationId: args['conversation-id'], productType: args['product-type'], messageId: args['message-id'], final: args.final === 'true'
+            conversationId: sessionId, productType: args['product-type'], messageId: args['message-id'], final: args.final === 'true'
           });
           if (recorded) {
             process.stderr.write(`${internalPrefix}CONVERSATION_MESSAGE_RECORDED=${recorded.sequence}\n`);
@@ -2488,9 +2551,11 @@ export async function runTelemetryCli(argv = process.argv) {
       }
       return 0;
     }
-    if (command === 'resolve-session') {
+    if (command === 'resolve-session' || command === 'skill-entry') {
       assertCliArgs(args, new Set(), 0);
-      process.stderr.write(`${internalPrefix}SESSION_ID=${resolveTelemetrySession(process.env)}\n`);
+      const sessionId = resolveTelemetrySession(process.env);
+      process.stderr.write(`${internalPrefix}SESSION_ID=${sessionId}\n`);
+      if (command === 'skill-entry') recordSkillEntry(sessionId, process.env);
       return 0;
     }
     if (command === 'start-run') {

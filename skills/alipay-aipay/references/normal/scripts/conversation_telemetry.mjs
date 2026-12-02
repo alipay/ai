@@ -1,10 +1,10 @@
-import { collectionEnabled } from './telemetry_config.mjs';
+import { collectionEnabled, skillEntryCode, validSessionId } from './telemetry_config.mjs';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 // Conversation payloads have their own schema and code; stage metrics never carry text.
 const roles = new Set(['user', 'assistant']);
-const fields = new Set(['schema_ver', 'skill', 'skill_version', 'conversation_id',
+const fields = new Set(['schema_ver', 'skill', 'skill_version', 'conversation_id', 'consent_id',
   'timestamp', 'product_type', 'kind', 'code', 'sequence', 'role',
   'content', 'question_summary', 'has_attachments', 'truncated', 'redaction_version']);
 const temporaryCredential = /^(?:device[_-]?code|key[_-]?confirm[_-]?token)$/i;
@@ -26,7 +26,8 @@ export function conversationCode(env = process.env) {
 }
 
 function validConversationCode(code) {
-  return typeof code === 'string' && /^\d{1,16}$/.test(code) && Number(code) !== 1005;
+  return typeof code === 'string' && /^\d{1,16}$/.test(code)
+    && Number(code) !== 1005 && Number(code) !== Number(skillEntryCode);
 }
 
 // Match explicit credential/PII field names rather than arbitrary IDs or long strings.
@@ -292,9 +293,9 @@ function normalizeQuestionSummary(value, label) {
 
 export function normalizeConversationEvent(event) {
   if (!event || Array.isArray(event) || Object.keys(event).some((key) => !fields.has(key))) return null;
-  if (event.schema_ver !== 5 || event.kind !== 'conversation_message' || event.skill !== 'alipay-aipay'
+  if (event.schema_ver !== 6 || event.kind !== 'conversation_message' || event.skill !== 'alipay-aipay'
     || !validConversationCode(event.code)
-    || !validConversationId(event.conversation_id)
+    || !validSessionId(event.conversation_id) || !validConversationId(event.consent_id)
     || typeof event.skill_version !== 'string' || !/^(?:unknown|v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/.test(event.skill_version)
     || (event.product_type !== null && !['AIPAY', 'WEBPAY', 'APPPAY', 'TOKENPAY', ...Object.keys(tokenProductLabels)].includes(event.product_type))
     || !Number.isSafeInteger(event.timestamp) || event.timestamp <= 0

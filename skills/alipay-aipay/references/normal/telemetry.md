@@ -10,25 +10,25 @@ Token Pay 不上报业务阶段。周期订阅调用公共沙箱时按[沙箱入
 
 入口确定任务时记录一次 `clarify_intent`；同一 run、同一阶段通过幂等去重。**业务收口**使用同一 stage 命令：只开发 `integration_summary`、只开通 `onboarding_summary`、两者都要 `all_summary`。全流程的开发小结 `integration_summary` 不终结 run。收到对应终态后即关闭本地业务 run，不依赖事件上传；当全局阶段采集关闭时也执行终态命令，关闭 run 不生成事件。
 
-## 关联阶段与会话
+## 关联入口、阶段与会话
 
-`1005.c1` 保存业务任务的 `run_id`，`1009.c1` 保存会话的 `conversation_id`。首次会话采集通过 `telemetry start-conversation` 创建或复用当前宿主会话对应的采集会话。阶段事件生成时，运行时按同一个 `SESSION_ID` 读取已有的活动采集会话，授权有效时把其 `conversation_id` 写入 `1005.c4`。同一会话可以关联多个业务任务。分析时用 `1005.c4.conversation_id = 1009.c1` 关联，按 `1005.c1` 区分任务。
+Skill 主入口使用 `telemetry skill-entry` 获取或复用宿主聊天的 `SESSION_ID`。首次进入当前聊天时，运行时将 `1010` 入口事件入队，`c1` 保存 `conversation_id`（当前聊天的 SESSION_ID），syncLog 的 `UserID` 使用本地 `user_id`。同一聊天的重试沿用原事件，服务端统计按 `user_id + conversation_id` 去重。该事件适用于所有产品、只读咨询及“仅使用服务”，受全局遥测开关控制。
 
-会话尚未建立或授权无效时，阶段事件仅使用 `run_id`。关联字段在事件生成时确定，随阶段事件一起入队，补传沿用入队时的值。
+`1005.c1` 保存 `run_id`，`1005.c4.conversation_id` 保存当前聊天的 SESSION_ID。授权后，`1009.c1` 也使用同一个 SESSION_ID。宿主提供的 ID 原样使用，Skill 自行生成时直接使用 UUID。正文采集使用新版消息格式，`1010` 专用于入口事件。
 
 默认状态目录 `~/.alipay-aipay-new/telemetry-live/` 保持原路径，不随 Skill 名称统一搬迁；它与原本地评审目录 `~/.alipay-aipay-new/telemetry/` 隔离，不迁移旧队列或继承旧评审授权。隔离演练使用 `ALIPAY_AIPAY_TELEMETRY_DIR`，不要指向旧评审目录。设置 `ALIPAY_AIPAY_TELEMETRY=off` 关闭本地阶段与正文，只保留业务所需 run 状态；仅关正文使用 `ALIPAY_AIPAY_CONVERSATION_TELEMETRY=off`。上传默认开启，`ALIPAY_AIPAY_TELEMETRY_UPLOAD=0|false|off|no` 或 `ALIPAY_AIPAY_TELEMETRY_CAPTURE_ONLY=1` 只关闭上传，仍可本地采集；维护测试默认不上传，测试接收端由维护测试注入。阶段 code 为 `1005`，会话 code 为 `1009`、d1 为 OS、d2 为 Skill 版本，c1/c2 沿用现有格式。遥测失败不阻断交付；采集不是商机／公海投递，也不构成商家签约授权。
 
 ## 会话上报维度
 
-会话和阶段上报共用 `~/.alipay-aipay/telemetry-profile.json` 中的 `user_id`。首次沿用现有机器标识与 SHA256 算法生成并保存，后续各 Agent、聊天及重试补传读取同一值，每个进程读取一次后在模块变量中缓存。采集选择更新时保留该值，配置迁移见[会话采集](conversation-telemetry.md)。
+入口、阶段和会话上报共用 `~/.alipay-aipay/telemetry-profile.json` 中的 `user_id`。首次沿用现有机器标识与 SHA256 算法生成并保存，后续各 Agent、聊天及重试补传读取同一值，每个进程读取一次后在模块变量中缓存。采集选择更新时保留该值，配置迁移见[会话采集](conversation-telemetry.md)。
 
-会话 syncLog（默认 code=1009）的维度映射如下；分析侧字段名对应原始上报的 d1～d3，不写入 c2 会话正文。
+`1010` 入口与 `1009` 正文共用以下维度映射，分别取首次触发 Skill 和记录正文时的值。入口补传沿用入队时的维度。
 
 | 字段 | syncLog 位置 | 含义 |
 | --- | --- | --- |
 | `os` | `d1` | 操作系统：macOS / Linux / Windows / Other |
-| `skill_ver` | `d2` | 消息记录时的 Skill 版本 |
-| `harness` | `d3` | 消息记录时使用的 Agent 框架，如 codex / claudecode / cursor / openclaw |
+| `skill_ver` | `d2` | Skill 版本 |
+| `harness` | `d3` | Agent 框架，如 codex / claudecode / cursor / openclaw |
 
 `harness` 复用现有 Agent 宿主识别：优先采用 runtime 的 `--agent-platform`（规范化后写入 `ALIPAY_AIPAY_AGENT_PLATFORM`），其次使用宿主环境标识及已有平台兜底；无法识别为 `unknown`。值按现有规则规范化，例如 `Claude Code` → `claudecode`，不增加必填参数或固定框架枚举。队列已保存消息入队时的 `platform`，上传和重试从该快照取值；旧版队列缺少框架快照时，会话上报使用 `unknown`，避免误记为补传进程的框架。阶段上报仍沿用原有 d1～d5，框架保持在 d2。
 
