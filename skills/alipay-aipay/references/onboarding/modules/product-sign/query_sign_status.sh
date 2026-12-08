@@ -76,7 +76,7 @@ init_alipay_cli_product "$EXPECTED_PRODUCT_TYPE" || exit 1
 # 查询签约状态
 require_alipay_cli_local_state_access_or_emit || exit "$?"
 export PLATFORM="${DEV_TOOL_NAME}" PLATFORM_ID="${PLATFORM_ID:-}"
-run_network_retry RESULT read query_sign_status -- alipay-cli mcp call ar-query.queryArInfosBySalesProd \
+run_network_retry RESULT read query_sign_status -- run_alipay_cli_with_telemetry alipay-cli mcp call ar-query.queryArInfosBySalesProd \
   -d "{\"request\":{\"salesProductCodes\":[\"${SALES_CODE}\"]},\"ctx\":{}}" \
   --json
 RETRY_RC=$?

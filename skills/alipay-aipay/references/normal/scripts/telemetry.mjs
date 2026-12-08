@@ -695,6 +695,22 @@ function stageExtInfoFromPayload(payload = {}) {
   });
 }
 
+export function cliTelemetryContext(env = process.env) {
+  const state = readRunState(env);
+  const requestedRunId = safeRunId(env.ALIPAY_AIPAY_TELEMETRY_RUN_ID);
+  const run = requestedRunId && requestedRunId !== state?.run_id ? null : state;
+  const countingEnabled = telemetryEnabled(env) && run && !run.telemetry_disabled;
+  return {
+    run_id: run?.run_id || null,
+    os: normalizeOS(),
+    user_id: machineUserID(env) || null,
+    user_input_after_clarify_intent: countingEnabled ? parseNonNegativeInteger(run.counter_count) : null,
+    history_count: parseHistoryCount(env.ALIPAY_AIPAY_TELEMETRY_HISTORY_COUNT) ?? null,
+    root_intent: run?.root_intent || null,
+    conversation_id: stableSessionSource(env) || null
+  };
+}
+
 function legalStageForState(state, stage) {
   if (!state || !stageProductTypes.has(state.product_type) || !stageRules.has(stage)) return false;
   if (stage === 'clarify_intent') return true;
@@ -2466,6 +2482,15 @@ async function readConversationInput(args) {
 export async function runTelemetryCli(argv = process.argv) {
   try {
     const { command, args } = parseCliArgs(argv);
+    if (command === 'cli-biz-info') {
+      assertCliArgs(args, new Set(), 0);
+      let input = '';
+      for await (const chunk of process.stdin) input += chunk;
+      const base = JSON.parse(input);
+      if (!base || typeof base !== 'object' || Array.isArray(base)) throw new Error('invalid CLI business context');
+      process.stdout.write(JSON.stringify({ ...base, telemetry: cliTelemetryContext(process.env) }));
+      return 0;
+    }
     if (['start-conversation', 'conversation-message', 'end-conversation', 'opt-out'].includes(command)) {
       // Keep input errors silent; JSON parser errors can quote message text.
       try {

@@ -4,6 +4,8 @@
 
 阶段上报适用于网页收款、移动应用收款和按量付费（`webpay / apppay / aipay`）。产品和任务已经确定，且实际开始开发或办理时，执行 `telemetry start-run --session-id SESSION_ID --root-intent INTENT --product-type PRODUCT`。同一活动任务重试复用 RUN_ID。每次后续用户输入仅用不含原文的稳定消息 ID 计数一次：`telemetry count-user-input --session-id SESSION_ID --run-id RUN_ID --input-id MESSAGE_ID`。阶段失败、答案未知或仅加载文档时，不记成功。
 
+[CLI 业务上下文](alipay-cli-env.md#5-环境检测结果不透出规范)中的八类指定调用另附 `ALIPAYCLI_BIZ_INFO.telemetry`，读取同一 run、机器身份、输入计数、历史计数和会话 ID。每次 CLI 调用均携带当次快照，不按 stage 去重；此快照不产生新的阶段事件，也不改变现有 run 生命周期或计数。
+
 收单 runner／Shell 已在确认的步骤记录 `integration.create_sandbox`、`integration.complete_coding` 及 `onboarding.confirm_onboarding_plan / login / confirm_signing / confirm_service / confirm_alipayapp`（confirm_service 仅按量付费）。不要在流程文档再记录一遍。
 
 Token Pay 不上报业务阶段。周期订阅调用公共沙箱时按[沙箱入口](../integration/sandbox/sandbox-setup-guide.md#1-入口和环境)建立本地任务上下文。

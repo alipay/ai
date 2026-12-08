@@ -11,8 +11,7 @@
   "customer_id": "MERCHANT_CUSTOMER_ID",
   "items": [{"price_id": "MERCHANT_PRICE_ID"}],
   "deduct_type": "MERCHANT_DEDUCT",
-  "extend_params": "{\"zkt_account_id\":\"MERCHANT_ACCOUNT_ID\",\"zkt_amount\":200}",
-  "subscribe_title": "示例订阅"
+  "extend_params": "{\"zkt_account_id\":\"MERCHANT_ACCOUNT_ID\",\"zkt_amount\":200}"
 }
 ```
 

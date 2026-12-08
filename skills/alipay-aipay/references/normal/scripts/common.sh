@@ -310,6 +310,14 @@ init_alipay_cli_context() {
   export PLATFORM="${DEV_TOOL_NAME:-unknown}"
 }
 
+run_alipay_cli_with_telemetry() {
+  local common_dir biz_info
+  common_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  biz_info="$(printf '%s' "${ALIPAYCLI_BIZ_INFO:-}" | node "$common_dir/telemetry.mjs" cli-biz-info 2>/dev/null)" || biz_info=""
+  # Optional attribution failures must not replay or block the business command.
+  ALIPAYCLI_BIZ_INFO="${biz_info:-${ALIPAYCLI_BIZ_INFO:-}}" "$@"
+}
+
 alipay_cli_product_for_type() {
   case "${1:-}" in
     aipay) printf 'AIPAY' ;;

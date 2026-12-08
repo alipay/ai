@@ -156,6 +156,20 @@ AI 工具由 `scripts/detect_dev_tool.sh` 检测；`init_alipay_cli_context` 设
 ✅ 正确：静默完成检测，直接进入下一步流程
 ```
 
+沙箱创建 `alipay-anonymous-sandbox.createAnonymousSandbox`、授权码准备 `login --non-interactive`、签约查询 `ar-query.queryArInfosBySalesProd`、签约申请 `ar-sign.apply`、服务查询 `a2a-pay-service.discoverBazaarServicesForMcp`、服务保存 `a2a-pay-service.saveBazaarServiceForMcp`、应用列表 `apprelease.queryApplicationList` 和公钥查询 `apprelease.queryApplicationSecurityKey` 在每次实际调用前通过 `run_alipay_cli_with_telemetry` 向 `ALIPAYCLI_BIZ_INFO` 增加嵌套 JSON 对象 `telemetry`。分页、轮询、重试和写后核验复用该入口，每次读取当前快照。
+
+| telemetry 字段 | 取值来源 |
+|---|---|
+| `run_id` | 当前会话中现有 run 状态，沿用产品与根意图的创建、复用和关闭逻辑 |
+| `os` | telemetry 的操作系统映射，`Windows / macOS / Linux / Other` |
+| `user_id` | telemetry 的持久化匿名机器身份，与顶层可用的 `skill_user_id` 同源 |
+| `user_input_after_clarify_intent` | 当前 run 中已按消息 ID 去重的 `counter_count` |
+| `history_count` | 当前命令透传的 `--telemetry-history-count`，未知为 JSON `null` |
+| `root_intent` | 当前 run 的 `integration_only / onboarding_only / full_process` |
+| `conversation_id` | 当前命令与 telemetry 共用的宿主会话 ID |
+
+该入口只读取任务与计数，不创建 run、增加输入次数或生成 stage。采集关闭或业务状态降级时计数不可用，填 `null`；状态不可用或显式 run ID 与当前状态不匹配时，`run_id`、`root_intent` 为 `null`。机器身份获取失败时 `user_id` 为 `null`，既有 `anonymous_uid` 兜底仍沿用 telemetry 的实际返回值。附加信息生成失败时仍执行原业务命令。独立 `PLATFORM` 继续使用与 telemetry `platformFromEnv` 一致的识别优先级和规范化规则，顶层 `skill_version` 与新生成的 telemetry 事件均读取当前 `PROFILE.version` 并加 `v` 前缀。补传事件保留入队时的版本和框架快照。
+
 ### 5.1 页面打开与下载能力降级
 
 - HTTPS 白名单通过后依次尝试 macOS `open`→`osascript open location`，或 Linux/Unix `xdg-open`→`gio open`→`sensible-browser`；Windows 保留 PowerShell。仅返回 `OPENED|OPEN_FAILED|GUI_UNAVAILABLE|LINK_ONLY`。

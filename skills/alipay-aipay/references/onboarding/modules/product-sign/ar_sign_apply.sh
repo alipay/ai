@@ -272,7 +272,7 @@ fi
 
 require_alipay_cli_local_state_access_or_emit || exit "$?"
 export PLATFORM="${DEV_TOOL_NAME}" PLATFORM_ID="${PLATFORM_ID:-}"
-run_network_retry RESULT write sign_apply -- alipay-cli mcp call ar-sign.apply \
+run_network_retry RESULT write sign_apply -- run_alipay_cli_with_telemetry alipay-cli mcp call ar-sign.apply \
   -d "$REQUEST_JSON" --json
 RETRY_RC=$?
 if [ "$RETRY_RC" -eq 75 ]; then

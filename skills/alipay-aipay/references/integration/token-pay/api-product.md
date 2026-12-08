@@ -29,7 +29,7 @@
 
 | 参数 | 类型 | 必选 | 长度限制 | 描述 | 示例值 |
 |------|------|------|----------|------|--------|
-| name | string | **必选** | [1,255] | 商品名称 | AI会员专业版 |
+| name | string | **必选** | [1,255] | 商品名称；**强推荐使用“服务名-等级/版本-周期”**，详见下方命名建议 | AI服务-专业版-月度订阅 |
 | description | string | 可选 | [1,255] | 商品描述 | 基础权益 |
 | metadata | string | **建议传** | [1,2048] | 商品模型元数据（JSON格式） | {"default":"default"} |
 | images | string | 可选 | [1,4000] | 图片地址，不超过5个 | ["https://example.com/img.png"] |
@@ -38,6 +38,15 @@
 | url | string | 可选 | [1,500] | 跳转地址 | https://example.com |
 
 > ⚠️ **席位订阅**：如需创建席位商品，`unit_label` 为必传字段，会展示在用户签约协议页面，代表购买单位（如"席位"、"用户"）。该字段受支付宝管控，接入前需与支付宝业务确认传值。
+
+### 商品名称命名建议（强推荐）
+
+创建商品时，强推荐商户将 `name` 按 **`服务名-等级/版本-周期`** 命名，方便用户识别购买的服务、权益档位和订阅周期。
+
+- 命名示例：`云盘-高级视频会员-年度订阅`。
+- 月付示例：`AI服务-专业版-月度订阅`。
+- 服务名、等级/版本和周期应与实际售卖内容一致；周期仍由价格的 `recurring` 配置，名称中的“年度订阅”不会自动设置年付，也不代表商户已获得年度周期权限。实际周期须符合[商户默认管控规则](merchant-default-controls.md)与商户准入。
+- 这是强推荐的命名规范，不是新增接口格式校验。用户已经提供商品名称时，应保留原值并给出规范化建议，不擅自改名或声称不符合此格式会被接口拒绝。
 
 ### 响应参数
 
@@ -53,7 +62,7 @@
 # 标准订阅商品
 curl 'https://openapi.alipay.com/gateway.do?charset=UTF-8&method=alipay.trade.product.create&format=json&sign=${sign}&app_id=${appid}&version=1.0&sign_type=RSA2&timestamp=${now}' \
  -F 'biz_content={
-   "name":"AI会员专业版",
+   "name":"AI服务-专业版-月度订阅",
    "description":"畅享GPT-4、DALL-E等高级功能",
    "metadata":"{\"default\":\"default\"}"
  }'
@@ -63,7 +72,7 @@ curl 'https://openapi.alipay.com/gateway.do?charset=UTF-8&method=alipay.trade.pr
 
 ```java
 // SubscriptionApiRequest / SubscriptionApiResponse 见 code-example-java.md
-String bizContent = "{\"name\":\"AI会员专业版\",\"description\":\"包含高级功能\",\"metadata\":\"{\\\"default\\\":\\\"default\\\"}\"}";
+String bizContent = "{\"name\":\"AI服务-专业版-月度订阅\",\"description\":\"包含高级功能\",\"metadata\":\"{\\\"default\\\":\\\"default\\\"}\"}";
 SubscriptionApiRequest request = new SubscriptionApiRequest(
         "alipay.trade.product.create",
         bizContent
@@ -100,7 +109,7 @@ Java 默认使用官方 SDK，适配器实现和依赖配置见 [code-example-ja
 | 参数 | 类型 | 必选 | 长度限制 | 描述 | 示例值 |
 |------|------|------|----------|------|--------|
 | product_id | string | **必选** | [1,32] | 本次更新的商品ID | 20260324001001 |
-| name | string | 可选 | [1,255] | 商品名称 | AI会员专业版 |
+| name | string | 可选 | [1,255] | 商品名称 | AI服务-专业版-月度订阅 |
 | description | string | 可选 | [1,255] | 商品描述 | 基础权益 |
 | default_price_id | string | 可选 | [1,32] | 该商品默认价格ID（必须已存在且属于该商品） | 20260324001001 |
 | metadata | string | 可选 | [1,2048] | 商品元数据（JSON格式） | {"default":"default"} |
@@ -118,7 +127,7 @@ Java 默认使用官方 SDK，适配器实现和依赖配置见 [code-example-ja
 curl 'https://openapi.alipay.com/gateway.do?charset=UTF-8&method=alipay.trade.product.modify&format=json&sign=${sign}&app_id=${appid}&version=1.0&sign_type=RSA2&timestamp=${now}' \
  -F 'biz_content={
    "product_id":"20260324001001",
-   "name":"AI会员专业版升级版",
+   "name":"AI服务-旗舰版-月度订阅",
    "description":"更多权益，无限GPT-4调用",
    "metadata":"{\"default\":\"default\"}"
  }'
