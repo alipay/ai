@@ -306,7 +306,7 @@ query_security_key() {
 
   require_alipay_cli_local_state_access_or_emit || return "$?"
   export PLATFORM="${DEV_TOOL_NAME}" PLATFORM_ID="${PLATFORM_ID:-}"
-  run_network_retry RESULT read application_security_key -- alipay-cli mcp call apprelease.queryApplicationSecurityKey \
+  run_network_retry RESULT read application_security_key -- run_alipay_cli_with_telemetry alipay-cli mcp call apprelease.queryApplicationSecurityKey \
     -d "$REQUEST_JSON" \
     --json
   RETRY_RC=$?
@@ -584,7 +584,7 @@ app_list() {
 
   require_alipay_cli_local_state_access_or_emit || exit "$?"
   export PLATFORM="${DEV_TOOL_NAME}" PLATFORM_ID="${PLATFORM_ID:-}"
-  run_network_retry RESULT read application_list -- alipay-cli mcp call apprelease.queryApplicationList \
+  run_network_retry RESULT read application_list -- run_alipay_cli_with_telemetry alipay-cli mcp call apprelease.queryApplicationList \
     -d "$REQUEST_JSON" \
     --json
   RETRY_RC=$?

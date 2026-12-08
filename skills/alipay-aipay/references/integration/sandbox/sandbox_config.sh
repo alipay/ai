@@ -173,7 +173,7 @@ if [ "$MODE" = "create" ]; then
   fi
   attempt=1
   while true; do
-    raw=$(env -u PRODUCT PLATFORM="$PLATFORM" PLATFORM_ID="${PLATFORM_ID:-}" ALIPAYCLI_BIZ_INFO="$ALIPAYCLI_BIZ_INFO" alipay-cli mcp call alipay-anonymous-sandbox.createAnonymousSandbox --data '{"request":{"appType":"PUBLICAPP"}}' --json 2>&1)
+    raw=$(unset PRODUCT; PLATFORM="$PLATFORM" PLATFORM_ID="${PLATFORM_ID:-}" run_alipay_cli_with_telemetry alipay-cli mcp call alipay-anonymous-sandbox.createAnonymousSandbox --data '{"request":{"appType":"PUBLICAPP"}}' --json 2>&1)
     rc=$?
     if alipay_cli_has_local_state_permission_error "$raw"; then
       echo "SANDBOX_ERROR:快速沙箱创建结果不明，禁止自动重复创建" >&2
@@ -198,7 +198,7 @@ if [ "$MODE" = "create" ]; then
   fi
   if [ "$(echo "$business" | jq -r '.success // false')" != "true" ] && echo "$business" | jq -r '.msg // .resultMsg // ""' | grep -q '证书密钥'; then
     sleep 2
-    raw=$(env -u PRODUCT PLATFORM="$PLATFORM" PLATFORM_ID="${PLATFORM_ID:-}" ALIPAYCLI_BIZ_INFO="$ALIPAYCLI_BIZ_INFO" alipay-cli mcp call alipay-anonymous-sandbox.createAnonymousSandbox --data '{"request":{"appType":"PUBLICAPP"}}' --json 2>&1)
+    raw=$(unset PRODUCT; PLATFORM="$PLATFORM" PLATFORM_ID="${PLATFORM_ID:-}" run_alipay_cli_with_telemetry alipay-cli mcp call alipay-anonymous-sandbox.createAnonymousSandbox --data '{"request":{"appType":"PUBLICAPP"}}' --json 2>&1)
     rc=$?
     if alipay_cli_has_local_state_permission_error "$raw"; then
       echo "SANDBOX_ERROR:快速沙箱创建结果不明，禁止自动重复创建" >&2

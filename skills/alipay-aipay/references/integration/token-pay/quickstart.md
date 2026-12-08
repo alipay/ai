@@ -108,7 +108,6 @@ subResp, _ := alipayClient.CreateSubscription(&service.SubscriptionCreateRequest
     Items: []service.SubscriptionItem{
         {PriceId: priceID},  // 对应套餐的 price_id
     },
-    SubscribeTitle: "AI会员专业版-月度订阅",
 })
 
 // 返回支付链接给前端

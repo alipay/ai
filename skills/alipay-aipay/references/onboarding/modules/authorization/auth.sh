@@ -525,7 +525,7 @@ validate_current_authorization() {
   mcc_match="true"
   if [ "$scope_match" = "true" ]; then
     export PLATFORM="${DEV_TOOL_NAME}" PLATFORM_ID="${PLATFORM_ID:-}"
-    ALIPAY_AIPAY_SUPPRESS_LOCAL_FS_RETRY_MARKER=1 run_network_retry mcc_raw read authorization_mcc_check -- alipay-cli mcp call ar-query.queryArInfosBySalesProd \
+    ALIPAY_AIPAY_SUPPRESS_LOCAL_FS_RETRY_MARKER=1 run_network_retry mcc_raw read authorization_mcc_check -- run_alipay_cli_with_telemetry alipay-cli mcp call ar-query.queryArInfosBySalesProd \
       -d "{\"request\":{\"salesProductCodes\":[\"${SALES_CODE}\"]},\"ctx\":{}}" \
       --json
     retry_rc=$?
@@ -677,7 +677,7 @@ auth_init() {
 
   # Step 2: 执行登录
   auth_require_local_state_access || return 1
-  LOGIN_RESULT=$(run_json_command "alipay-cli login --non-interactive --scope" alipay-cli login --non-interactive --scope "$SCOPE" --json) || {
+  LOGIN_RESULT=$(run_json_command "alipay-cli login --non-interactive --scope" run_alipay_cli_with_telemetry alipay-cli login --non-interactive --scope "$SCOPE" --json) || {
     auth_cli_environment_failure "授权登录发起" "$?"
     return 1
   }

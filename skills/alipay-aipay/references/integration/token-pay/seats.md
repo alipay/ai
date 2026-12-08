@@ -4,6 +4,8 @@
 
 席位订阅是标准订阅产品的扩展能力，支持按席位数量订阅的场景，如企业版 SaaS 多席位订阅、团队协作工具席位订阅等。
 
+同一订阅需要同时购买不同套餐、各套餐分别指定席位数时，读取[多套餐席位订阅](multi-plan-subscription.md)。该场景支持创建 2 至 5 种相同周期的套餐，创建和升级金额必须大于 0，暂不支持试用或优惠券。下文示例与单项扩缩容规则用于单套餐席位订阅。
+
 ## 与标准订阅的差异对比
 
 | 功能 | 标准订阅 | 席位订阅 |
@@ -126,7 +128,6 @@
 | &nbsp;&nbsp;└─ **quantity** | **必选** | integer | **席位数量（必须为正整数，支持 1 席）** | **100** |
 | customer_id | 必选 | string | 客户ID | MERCHANT_CUSTOMER_ID |
 | metadata | 可选 | string | 订阅元数据 | {"key":"value"} |
-| subscribe_title | 可选 | string | 订单标题 | 企业版100席位订阅 |
 
 > ⚠️ **重要**：席位属性由商品非空 `unit_label` 决定；`quantity=1` 仍是席位订阅，不会转为个人订阅。
 
@@ -140,8 +141,7 @@
       "price_id": "202603201234567889",
       "quantity": 100
     }
-  ],
-  "subscribe_title": "企业协作版-100席位月度订阅"
+  ]
 }
 ```
 
@@ -174,8 +174,7 @@
   ],
   "trial_period_days": 7,
   "trial_desc": "团队7天试用",
-  "pay_amount": 500,
-  "subscribe_title": "企业协作版-10席位试用"
+  "pay_amount": 500
 }
 ```
 
@@ -216,12 +215,13 @@
 
 席位套餐升降级必须遵守以下约束：
 
-- `items` 仍只能有一个元素，`item_id` 和目标 `price_id` 必传。
+- 单套餐换价时 `items` 有一个元素，`item_id` 和目标 `price_id` 必传；多套餐按[整组变更规则](multi-plan-subscription.md)处理。
 - `source_quantity` 与 `target_quantity` 要么同时传、要么同时不传；只传一个会被拒绝。
 - 两者同时不传表示保持查询结果中当前 `items.quantity`；同时传时均须为正整数，且 `source_quantity` 必须等于当前 `items.quantity`。
 - `modify_type` 决定立即生效或下周期生效；不要根据目标数量比源数量大还是小来选择 `UPGRADE` / `DOWNGRADE`。
 - `pay_amount` 如传入，表示本次整单实际支付金额，不按 `target_quantity` 再次相乘；目标周期扣款仍按目标单价乘目标数量。
 - 只变更数量、不更换 `price_id` 时，使用下方 `INCREASE_QUANTITY` / `DECREASE_QUANTITY`。
+- 已有待生效降级时，本周期内可基于当前生效 `items` 的 `item_id` 再次降级为其他不同目标价格（用户重新确认签约后覆盖原待生效方案）；但**不能通过传回当前生效 `price_id`（ABA）来清空 `pending_items` 或撤销已有降级**。
 - 免费和低价试用均支持套餐降级；用户确认后当前套餐和数量继续使用到 `trial_end`，目标套餐和数量从 `trial_end` 起生效。试用期套餐升降级不支持 `preserve_billing_cycle=true`。
 
 ---
@@ -298,7 +298,7 @@
 }
 ```
 
-> 💡 **说明**：缩容返回签约链接（无需支付），用户确认后，当前已扣款周期保持原席位数量，下个周期起按新数量扣款。
+> 💡 **说明**：缩容返回签约链接（无需支付），用户确认后，当前已扣款周期保持原席位数量，下个周期起按新数量扣款。已有待生效缩容时，本周期内仍可基于当前生效 `item_id` 再次调整为其他小于当前生效数量的目标值（确认后覆盖）；但**不能传回当前生效数量（ABA）来撤销已有缩容**（例如当前 100 席已约缩容到 80 席，不能再传 `target_quantity=100` 撤销）。
 
 携券规则：套餐升级 `UPGRADE` 和扩容 `INCREASE_QUANTITY` 必须同时传非负 `pay_amount`（单位：分），当次实付按指定金额执行，不再扣减券优惠；套餐降级 `DOWNGRADE` 和缩容 `DECREASE_QUANTITY` 携券时禁止传 `pay_amount`，且不支持一次性 `once` 券，仅支持 `repeating` / `forever`。券放在 `items[].coupon_id`，完整示例见 [修改订阅用券](marketing-tools.md#2-修改订阅时使用优惠券)。
 
@@ -451,7 +451,6 @@ subResp, _ := alipayClient.CreateSubscription(&service.SubscriptionCreateRequest
             Quantity: "100",  // 席位数量
         },
     },
-    SubscribeTitle: "企业协作版-100席位月度订阅",
 })
 ```
 

@@ -47,6 +47,8 @@
 
 > ⚠️ `interval` 仅支持 `DAY` 和 `MONTH`，传其他值（如 WEEK/YEAR）会报参数错误；`interval=DAY` 时 `interval_count` 不得小于 7（计价周期不能小于 7 天）。默认按天最多 93 天、按月最多 3 个月；年付即使用 `MONTH` + `interval_count=12` 表达，也不符合默认最长周期，不能直接作为可用方案。
 
+月套餐到期时间按[周期结束时间规则](data-model-reference.md#周期结束时间规则)解释，普通月付费周期默认取目标日期的 23:59:59。具体订阅使用查询或通知返回的 `current_period_end`。
+
 ### 请求示例
 
 ```json
@@ -144,19 +146,20 @@
 
 | 参数 | 类型 | 必选 | 描述 |
 |------|------|------|------|
-| items | array | **必选** | 订阅项目信息，**当前只支持单个订阅项** |
+| items | array | **必选** | 个体及单套餐席位订阅传 1 项；多套餐席位订阅传 2 至 5 项，各项价格不同、数量为正整数、计费周期一致，见[多套餐规则](multi-plan-subscription.md) |
 | customer_id | string | **必选** | 客户ID；由客户创建接口返回，不是支付宝用户ID |
-| subscribe_title | string | 可选 | 订单标题 |
-| pay_amount | number | 可选 | 商户自定义首笔实付金额（单位：分），普通订阅和试用期均可使用，不要求同时传 trial_period_days；不改变后续周期价格。不得小于 0。具备零元订阅准入时，显式传 0 时仅签约，不发生首笔真实付款；传正数时支付并签约。仍需通过适用的业务准入和金额校验。未来生效时禁止传入。与 coupon_id 互斥 |
+| pay_amount | number | 可选 | 商户自定义首笔实付金额（单位：分），普通订阅和试用期均可使用，不要求同时传 trial_period_days；不改变后续周期价格。不得小于 0。具备零元订阅准入时，显式传 0 时仅签约，不发生首笔真实付款；传正数时支付并签约。仍需通过适用的业务准入和金额校验。未来生效时禁止传入。与 coupon_id 互斥。多套餐创建最终金额必须大于 0 |
 | trial_period_days | integer | 可选 | 试用期天数，正整数 **3-365** |
 | trial_desc | string | 可选 | 试用期描述，**最大 12 字符**，签约页展示 |
-| grace_period_days | integer | 可选 | 托管续费失败后的宽限期天数；不传或 `0` 表示关闭，支持 `1`、`2`、`3`、`4`、`5` |
+| grace_period_days | integer | 可选 | 托管续费失败后的宽限期天数；宽限期尚未全面开放，需向支付宝申请并确认获准后使用。不传或 `0` 表示关闭，支持 `1`、`2`、`3`、`4`、`5` |
 | effective_type | string | 可选 | 生效类型：`IMMEDIATE_EFFECTIVE`（默认）/ `SCHEDULED_EFFECTIVE`（未来生效） |
 | scheduled_effective_time | string | 条件必选 | `SCHEDULED_EFFECTIVE` 时必传，格式 `yyyy-MM-dd` |
 | metadata | string | 可选 | 订阅元数据 |
 | deduct_type | string | 可选 | 本接入流程使用支付宝托管扣款 `SUBSCRIBE_DEDUCT`（默认） |
 
 ### 普通首期优惠与试用期
+
+多套餐创建最终金额必须大于 0，暂不支持试用、优惠券、人群专享价和未来生效。相关请求按[多套餐席位订阅](multi-plan-subscription.md)处理，下文试用与零元能力用于个体和单套餐订阅。
 
 普通立即生效订阅中，传入 `pay_amount` 后首笔实付按该金额计算；不传时由系统按价格、数量及适用优惠计算。此参数不修改 `price_id` 对应的价格，后续周期仍按所选价格和数量续费（未发生后续变更时）。不传 `trial_period_days` 就不是试用期，不需要仅因首期优惠而申请试用期准入。
 
@@ -290,17 +293,16 @@
 | items | array | 条件必选 | 订阅项目信息（升级/降级/扩容/缩容用） |
 | ┗ item_id | string | 可选 | 订阅生效后由 query/通知接口返回的 item_id |
 | ┗ price_id | string | 可选 | `alipay.trade.price.create` 返回的价格ID，代表本次操作目标价格 |
-| ┗ quantity | integer | 可选 | 商品数量，目前仅席位订阅 create 场景按需传入 |
+| ┗ quantity | integer | 可选 | 商品数量；创建席位订阅时传入，多套餐升级新增套餐时也用此字段；已有套餐变更使用 source_quantity / target_quantity |
 | ┗ source_quantity | 正整数数量 | 可选 | 当前已生效订阅项的数量。网关字段名和传输类型见[席位指南](seats.md#扩容场景) |
-| ┗ target_quantity | 正整数数量 | 可选 | 订阅项的目标席位数量，传输格式同上 |
+| ┗ target_quantity | 正整数数量 | 可选 | 订阅项的目标席位数量，传输格式同上。多套餐降级删除某套餐时可传 0，整组至少保留一种套餐 |
 | ┗ coupon_id | string | 可选 | 优惠券ID（创建券响应 `coupon_info.coupon_id`）；升级/扩容携券必须同时传非负 pay_amount，降级/缩容携券不能传 pay_amount 且不支持一次性券 |
-| preserve_billing_cycle | boolean | 视操作 | 套餐升级按升级规则选择 true（保持周期）或 false（重置周期）；试用期升级不支持 true。新接入的单独席位扩容 INCREASE_QUANTITY 按[团体席位场景](seats.md#扩容场景)显式传 true |
+| preserve_billing_cycle | boolean | 视操作 | 套餐升级按升级规则选择 true（保持周期）或 false（重置周期）；试用期升级不支持 true。多套餐升级必须为 true；新接入的单独席位扩容 INCREASE_QUANTITY 按[团体席位场景](seats.md#扩容场景)显式传 true |
 | cancel_at_period_end | boolean | 可选 | 仅用于取消/取消后恢复：CANCEL 下 true=周期结束后取消、false=立即取消并发起退款；REVERT_CANCEL 下需传 false |
 | refund_amount | number | 可选 | 取消并退款场景：不传=系统按时间规则算残值退款；传入=按商家指定金额退款，**0 表示直接取消不退款** |
-| grace_period_days | integer | 条件必选 | 仅 `UPDATE_GRACE_PERIOD` 使用；`0` 表示关闭，支持 `1`、`2`、`3`、`4`、`5` |
-| pay_amount | number | 可选 | 支付金额（单位：分），不得小于 0。用于普通订阅升级、席位扩容场景；传 0 时仅签约，传正数时支付并签约。席位缩容不允许传 |
+| grace_period_days | integer | 条件必选 | 仅 `UPDATE_GRACE_PERIOD` 使用；宽限期尚未全面开放，需申请并确认获准后使用。`0` 表示关闭，支持 `1`、`2`、`3`、`4`、`5` |
+| pay_amount | number | 可选 | 支付金额（单位：分），不得小于 0。用于普通订阅升级、席位扩容场景；传 0 时仅签约，传正数时支付并签约。席位缩容不允许传。多套餐升级最终金额必须大于 0，降级不传 |
 | description | string | 可选 | 更新描述 |
-| subscribe_title | string | 可选 | 订单标题，默认使用商品名称 |
 | extend_params | string | 可选 | 扩展参数（订阅特殊能力传参，详见具体场景接入指南） |
 
 ### modify_type 枚举值
@@ -315,15 +317,18 @@
 | **DECREASE_QUANTITY** | 席位商品数量缩容，下周期生效 |
 | **UPDATE_GRACE_PERIOD** | 单独修改后续周期使用的宽限期配置 |
 
-> **升级/扩容金额边界**：最终金额只要求不小于 0，不适用创建阶段的 1.00 元下限或“本次金额不低于后续周期扣款金额 1/3”的规则。最终金额为 0 时返回仅签约链接，不发生真实付款；最终金额为正数时返回支付并签约链接。零元升级/扩容不等同于零元创建，不应要求商户具备“零元创建准入”；负数仍会被拒绝。如实际调用另有业务拦截，以接口返回和正式接入资料为准。
->
-> 💡 **升级/扩容差价与用券**：不携券时可不传 `pay_amount`，由系统计算差额，也可传非负金额覆盖。携带 `items[].coupon_id` 时必须同时传非负的 `pay_amount`（单位：分）；当次实付以该金额为准，不再从中扣减券优惠。降级/缩容携券时不能传 `pay_amount`，且不支持 `duration=once` 的一次性券，仅支持 `repeating` / `forever`。创建订阅时 `coupon_id` 与 `pay_amount` 的互斥规则保持不变。
+> **升级/扩容金额边界**（个体及单套餐）：最终金额只要求不小于 0，不适用创建阶段的 1.00 元下限或“本次金额不低于后续周期扣款金额 1/3”的规则。最终金额为 0 时返回仅签约链接，不发生真实付款；最终金额为正数时返回支付并签约链接。零元升级/扩容不等同于零元创建，不应要求商户具备“零元创建准入”；负数仍会被拒绝。如实际调用另有业务拦截，以接口返回和正式接入资料为准。
+
+多套餐升级最终金额必须大于 0，须传 `preserve_billing_cycle=true`，暂不支持优惠券。多套餐内增减数量、更换、新增或删除套餐，统一按[多套餐席位订阅](multi-plan-subscription.md)提交完整变更清单。
+
+> 💡 **升级/扩容差价与用券**（个体及单套餐）：不携券时可不传 `pay_amount`，由系统计算差额，也可传非负金额覆盖。携带 `items[].coupon_id` 时必须同时传非负的 `pay_amount`（单位：分）；当次实付以该金额为准，不再从中扣减券优惠。降级/缩容携券时不能传 `pay_amount`，且不支持 `duration=once` 的一次性券，仅支持 `repeating` / `forever`。创建订阅时 `coupon_id` 与 `pay_amount` 的互斥规则保持不变。
 
 #### 场景校验约束
 
 | 场景 | 关键约束 |
 |------|---------|
-| UPGRADE / DOWNGRADE | items 必传且只能 1 个，`item_id` + `price_id` 必填；席位数量 `source_quantity` + `target_quantity` 同传同缺，双缺省表示保持当前数量，同时传时源数量须等于当前生效数量；不能传 `cancel_at_period_end`；携券时 UPGRADE 必须传非负 `pay_amount`，DOWNGRADE 禁止传 `pay_amount` 且禁止一次性券 |
+| 个体及单套餐 UPGRADE / DOWNGRADE | items 必传且只能 1 个，`item_id` + `price_id` 必填；席位数量 `source_quantity` + `target_quantity` 同传同缺，双缺省表示保持当前数量，同时传时源数量须等于当前生效数量；不能传 `cancel_at_period_end`；携券时 UPGRADE 必须传非负 `pay_amount`，DOWNGRADE 禁止传 `pay_amount` 且禁止一次性券 |
+| 多套餐 UPGRADE / DOWNGRADE | 列出全部当前套餐及新增项，目标保留 1 至 5 项；已有项用当前 item_id，新项用 price_id 和 quantity，删除用 target_quantity=0；升级保持周期且最终金额大于 0，降级不传 pay_amount；周期不能改变，详见[多套餐规则](multi-plan-subscription.md) |
 | INCREASE_QUANTITY | items 只能 1 个，`item_id` 必填，**无需传 `price_id`**；`target_quantity` 必须 **大于** `source_quantity`，且均 > 0；不能传 `cancel_at_period_end`；携券时必须同时传非负 `pay_amount` |
 | DECREASE_QUANTITY | items 只能 1 个，`item_id` 必填，**无需传 `price_id`**；`target_quantity` 必须 **小于** `source_quantity`，且均 > 0；不能传 `cancel_at_period_end`；**不能传 `pay_amount`**；携券时禁止一次性券 |
 | CANCEL | `cancel_at_period_end` **必传**；`refund_amount` 仅立即取消（false）时允许传，周期末取消（true）不可传 |
@@ -331,7 +336,13 @@
 | UPDATE_GRACE_PERIOD | 只能传 `subscription_id`、可选 `customer_id` 和 `grace_period_days`；允许状态为 `ACTIVE` / `TRIALING` / `PAST_DUE`，不得与其他更新字段混传 |
 
 
-席位套餐升降级时，`UPGRADE` 立即生效并按目标价格、目标数量和剩余周期计算整单差价；`DOWNGRADE` 下周期生效且本次不收费。`modify_type` 决定生效时机，不根据目标数量高于或低于源数量推断。`source_quantity` / `target_quantity` 同时不传时保持当前数量；只改数量、不更换价格时，使用 `INCREASE_QUANTITY` / `DECREASE_QUANTITY`。
+单套餐席位套餐升降级时，`UPGRADE` 立即生效并按目标价格、目标数量和剩余周期计算整单差价；`DOWNGRADE` 下周期生效且本次不收费。`modify_type` 决定生效时机，不根据目标数量高于或低于源数量推断。`source_quantity` / `target_quantity` 同时不传时保持当前数量；只改数量、不更换价格时，使用 `INCREASE_QUANTITY` / `DECREASE_QUANTITY`。
+
+#### 预约降级跨周期、多次变更与 ABA 撤销限制
+
+- **跨周期规则**：个体及单套餐 `DOWNGRADE` 支持跨周期变更（如 12 个月年付 → 1 个月月付；确认签约后下周期按目标价格周期重新计费，目标价格仍须满足商户已获准的周期限制，默认按月最多 3 个月、按天最多 93 天）。多套餐变更不允许修改共同计费周期；个体/单套餐在 `preserve_billing_cycle=true` 下的跨周期 `UPGRADE` 仅允许从短周期升级为长周期。
+- **已有待生效降级时再次变更（A → B → C）**：支持本周期内基于当前生效 `items` 的 `item_id`（不能传 `pending_items` 中的 `item_id`）再次发起 `DOWNGRADE` 指向另一不同目标价格；用户确认本次返回的新签约链接后，以最新确认结果覆盖原待生效方案，当前周期权益仍以 `items` 为准。席位缩容同理，可再次调整为另一严格小于当前生效数量的目标值。若本周期内发起立即生效的 `UPGRADE`（目标价格须与当前生效价格不同）并完成支付/签约，新方案立即替换当前 `items`，原待生效降级不再继续生效。
+- **不能通过传回当前原价或原数量撤销降级/缩容（ABA 不可行）**：`modify_type` 没有专门的“撤销降级/撤销缩容”操作。因为接口始终与当前生效 `items` 做校验，**不能**通过再调一次 `DOWNGRADE`（或 `UPGRADE`）把 `price_id` 传回当前生效价格（A → B → A）来清空 `pending_items` 或撤销已有降级，该请求会被直接拒绝；席位缩容传回当前生效数量、多套餐提交与当前生效组合完全相同的清单，同样会被拒绝。如需恢复原方案，可待变更生效后再按正常升降级处理；虽然“先设置周期末取消再 `REVERT_CANCEL` 撤销取消”在恢复当前 `items` 时会使原 `pending_items` 失效，但该操作属于撤销取消流程，不是撤销降级的专用接口。
 
 个体和席位的免费、低价试用均支持套餐 `DOWNGRADE`。用户确认后，当前套餐和数量继续使用到 `trial_end`，目标套餐和数量从 `trial_end` 起生效。试用期套餐升降级必须使用周期重置语义，不支持 `preserve_billing_cycle=true`；独立扩容/缩容仍不支持。
 
@@ -464,6 +475,8 @@
 `REVERT_CANCEL` 不会创建新订阅，原 `subscription_id` 保持不变。商家必须把响应中实际返回的 `alipay_schema` / `alipay_jump_schema` 交给用户重新确认签约：PC 场景通常展示二维码供用户扫码，移动端可直接拉起支付宝。同步接口成功只表示签约入口生成成功，不表示撤销已经生效；收到 `alipay.trade.subscription.changed` 的 `change_type=item_cancel_revert`，或主动查询确认后，才能按恢复成功处理。若订阅已经立即取消或周期末取消已经生效并进入 `CANCELED`，不能使用 `REVERT_CANCEL` 将其直接恢复为 `ACTIVE` 或 `TRIALING`。
 
 **修改宽限期（UPDATE_GRACE_PERIOD）**：
+
+宽限期尚未全面开放，以下示例仅适用于已申请并确认获准使用宽限期的商户。需要使用时先向支付宝申请，申请方式及结果以正式对接确认为准，不承诺审批结果或时效；传入参数不等于取得使用权限。
 
 ```json
 {

@@ -3,7 +3,7 @@
 
 | 收费或经营动作 | 适用场景和区分点 | 商家办理 | 工程入口 |
 | --- | --- | --- | --- |
-| 周期订阅 | 会员、套餐每月自动续费，团队席位按周期结算；买方是企业并不意味着 B2B 收款 | [申请与准备](../../onboarding/token-pay/guidance.md) | [工程流程](flow.md)、[席位](seats.md) |
+| 周期订阅 | 会员、套餐每月自动续费，团队单套餐及多套餐席位按周期统一结算；买方是企业并不意味着 B2B 收款 | [申请与准备](../../onboarding/token-pay/guidance.md) | [工程流程](flow.md)、[席位](seats.md)、[多套餐席位](multi-plan-subscription.md) |
 | 自动续购 | 余额低于用户设定阈值时按约定金额充值；使用单独的用户代扣协议 | [定向办理](../../onboarding/token-pay/auto-renewal.md) | [自动续购](auto-renewal.md) |
 | 商业订单／单笔支付 | 一次购买或出一笔汇总结算单；网页订单基础收款或对每次 API 请求收 402 费用不自动归此 | [办理与应用权限](../../onboarding/token-pay/single-payment.md) | [商业订单](single-payment.md) |
 | 企业支付 B2B | 企业聚合收银、银行转账、企业账户与资金对账；仅限商户自有应用 | [平台准备](../../onboarding/token-pay/b2b.md) | [工程实施](b2b/integration-workflow.md) |

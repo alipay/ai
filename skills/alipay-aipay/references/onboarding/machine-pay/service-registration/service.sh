@@ -99,7 +99,7 @@ fetch_service_page() {
 
   require_alipay_cli_local_state_access_or_emit || return "$?"
   export PLATFORM="${DEV_TOOL_NAME}" PLATFORM_ID="${PLATFORM_ID:-}"
-  run_network_retry RESULT read service_list_page -- alipay-cli mcp call a2a-pay-service.discoverBazaarServicesForMcp \
+  run_network_retry RESULT read service_list_page -- run_alipay_cli_with_telemetry alipay-cli mcp call a2a-pay-service.discoverBazaarServicesForMcp \
     -d "$REQUEST_JSON" \
     --json
   RETRY_RC=$?
@@ -356,7 +356,7 @@ service_save() {
 
   require_alipay_cli_local_state_access_or_emit || exit "$?"
   export PLATFORM="${DEV_TOOL_NAME}" PLATFORM_ID="${PLATFORM_ID:-}"
-  run_network_retry RESULT write service_save -- alipay-cli mcp call a2a-pay-service.saveBazaarServiceForMcp \
+  run_network_retry RESULT write service_save -- run_alipay_cli_with_telemetry alipay-cli mcp call a2a-pay-service.saveBazaarServiceForMcp \
     -d "$REQUEST_JSON" \
     --json
   RETRY_RC=$?

@@ -24,8 +24,9 @@
 |---|---|
 | 创建客户、价格、订阅，或排查错误字段 | [快速接入](quickstart.md)、[公开接口](api-complete.md)、[字段与状态约束](subscription-contracts.md) |
 | 选择 SDK、搭建 Demo 或改造现有工程 | [按语言和交付目标选择](dev-options.md)。已有 Java 或 Go 工程也可直读 [Java 示例](code-example-java.md)或 [Go 示例](code-example-go.md) |
-| 会员权益、续费、取消或退款 | [通知处理](notification-guide.md)、[公开契约](subscription-contracts.md) |
-| 团队席位、试用或未来生效 | [团队席位](seats.md)、[商户准入](merchant-default-controls.md)、[营销能力](marketing-tools.md)、[未来生效](scheduled-effective.md) |
+| 会员权益、续费、取消、预约降级（含跨周期与 ABA 限制）或退款 | [通知处理](notification-guide.md)、[公开契约](subscription-contracts.md)、[公开接口](api-complete.md) |
+| 月套餐或试用期到期时间、月末与闰年周期推算 | [数据结构与周期结束时间规则](data-model-reference.md#周期结束时间规则) |
+| 团队席位、多套餐席位、试用、学生优惠或未来生效 | [团队席位](seats.md)、[多套餐席位订阅](multi-plan-subscription.md)、[商户准入](merchant-default-controls.md)、[营销能力](marketing-tools.md)、[未来生效](scheduled-effective.md) |
 | 托管页与价格表 | [低代码工程](low-code-integration.md)、[价格表下单](price-table-order.md) |
 | 沙箱工程或已有堵点 | [沙箱交付](sandbox/sandbox-delivery.md)、[排障](troubleshooting.md) |
 

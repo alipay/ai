@@ -237,8 +237,7 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
     {
       "price_id": "202603230010000007888"
     }
-  ],
-  "subscribe_title": "AI会员专业版-月度订阅"
+  ]
 }
 ```
 
@@ -268,8 +267,7 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
   "items": [
     { "price_id": "YOUR_MONTHLY_30_YUAN_PRICE_ID" }
   ],
-  "pay_amount": 1800,
-  "subscribe_title": "AI会员专业版-月度订阅"
+  "pay_amount": 1800
 }
 ```
 
@@ -287,12 +285,11 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
     {"price_id": "202603230010000007888"}
   ],
   "trial_period_days": 7,
-  "trial_desc": "新用户7天免费试用",
-  "subscribe_title": "AI会员专业版-试用"
+  "trial_desc": "新用户7天免费试用"
 }
 ```
 
-> ⚠️ `items` 目前**只支持单个订阅项**，传多个会报错。`trial_period_days` 为 3-365 正整数，`trial_desc` 最大 12 字符。该示例未传 `pay_amount`，属于免费试用，需具备零元订阅准入；低价试用需传正数金额并具备试用期订阅准入。
+> 本试用示例的 `items` 只传一个订阅项。多套餐支持 2 至 5 项，但暂不支持试用，创建示例见[多套餐席位订阅](multi-plan-subscription.md)。`trial_period_days` 为 3-365 正整数，`trial_desc` 最大 12 字符。该示例未传 `pay_amount`，属于免费试用，需具备零元订阅准入；低价试用需传正数金额并具备试用期订阅准入。
 
 **席位低价试用示例**：
 ```json
@@ -304,8 +301,7 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
   }],
   "trial_period_days": 7,
   "trial_desc": "团队7天试用",
-  "pay_amount": 500,
-  "subscribe_title": "企业协作版-10席位试用"
+  "pay_amount": 500
 }
 ```
 
@@ -318,8 +314,7 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
   "items": [
     {"price_id": "202603230010000007888"}
   ],
-  "pay_amount": 0,
-  "subscribe_title": "AI会员专业版-零元首期"
+  "pay_amount": 0
 }
 ```
 
@@ -334,8 +329,7 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
   ],
   "effective_type": "SCHEDULED_EFFECTIVE",
   "scheduled_effective_time": "2026-08-31",
-  "deduct_type": "SUBSCRIBE_DEDUCT",
-  "subscribe_title": "AI会员专业版-未来生效"
+  "deduct_type": "SUBSCRIBE_DEDUCT"
 }
 ```
 
@@ -378,7 +372,7 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
         "customer_id": "MERCHANT_CUSTOMER_ID",
         "subscription_status": "ACTIVE",
         "current_period_start": "2026-03-23 10:30:00",
-        "current_period_end": "2026-04-23 10:30:00",
+        "current_period_end": "2026-04-23 23:59:59",
         "cancel_at_period_end": false,
         "items": [
           {
@@ -433,7 +427,9 @@ curl -X POST 'https://openapi.alipay.com/gateway.do?app_id=YOUR_APP_ID&method=al
 }
 ```
 
-> 升级/扩容的最终金额必须 **大于等于 0**。它们不适用创建订阅时的 1.00 元最低首笔金额或 1/3 比例规则，因此不能仅因本次变更金额低于后续续费金额的 1/3 就判断请求会失败。最终金额为 0 时仅签约，正数时支付并签约，负数会被拒绝；零元升级/扩容不要求零元创建准入。不携券时可不传 `pay_amount` 由系统计算差额，也可传非负金额覆盖；携券时必须同时传非负 `pay_amount`，当次实付按该金额执行，不再扣减券优惠。上例 `500` 表示本次支付 5 元。降级/缩容也可携券，但不能传 `pay_amount`，且不支持一次性券。如实际调用另有业务拦截，以接口返回和正式接入资料为准。
+> 个体及单套餐订阅升级/扩容的最终金额必须 **大于等于 0**。它们不适用创建订阅时的 1.00 元最低首笔金额或 1/3 比例规则，因此不能仅因本次变更金额低于后续续费金额的 1/3 就判断请求会失败。最终金额为 0 时仅签约，正数时支付并签约，负数会被拒绝；零元升级/扩容不要求零元创建准入。不携券时可不传 `pay_amount` 由系统计算差额，也可传非负金额覆盖；携券时必须同时传非负 `pay_amount`，当次实付按该金额执行，不再扣减券优惠。上例 `500` 表示本次支付 5 元。降级/缩容也可携券，但不能传 `pay_amount`，且不支持一次性券。如实际调用另有业务拦截，以接口返回和正式接入资料为准。
+
+多套餐升级的最终金额必须大于 0，暂不支持优惠券。多套餐的完整请求与规则见[多套餐席位订阅](multi-plan-subscription.md)。
 
 **席位套餐升级并同步修改数量**：
 ```json

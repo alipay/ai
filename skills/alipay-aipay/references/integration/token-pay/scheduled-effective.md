@@ -33,7 +33,6 @@
     }
   ],
   "customer_id": "MERCHANT_CUSTOMER_ID",
-  "subscribe_title": "AI会员专业版",
   "effective_type": "SCHEDULED_EFFECTIVE",
   "scheduled_effective_time": "2026-08-31",
   "deduct_type": "SUBSCRIBE_DEDUCT"

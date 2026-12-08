@@ -192,6 +192,9 @@ public final class SubscriptionApiResponse extends AlipayResponse {
     @ApiField("alipay_schema")
     private String alipaySchema;
 
+    @ApiField("alipay_jump_schema")
+    private String alipayJumpSchema;
+
     public void setProductId(String value) { productId = value; }
     public String getProductId() { return productId; }
     public void setPriceId(String value) { priceId = value; }
@@ -204,6 +207,8 @@ public final class SubscriptionApiResponse extends AlipayResponse {
     public String getPayAmount() { return payAmount; }
     public void setAlipaySchema(String value) { alipaySchema = value; }
     public String getAlipaySchema() { return alipaySchema; }
+    public void setAlipayJumpSchema(String value) { alipayJumpSchema = value; }
+    public String getAlipayJumpSchema() { return alipayJumpSchema; }
 }
 ```
 
@@ -211,7 +216,7 @@ public final class SubscriptionApiResponse extends AlipayResponse {
 
 ## 商品、价格、客户和订阅
 
-下面的服务复用同一个 SDK 客户端。用户没有提供商品名称或元数据时，商品名默认为 `AI会员专业版`，商品和价格的 `metadata` 均默认为 JSON 字符串 `{"default":"default"}`。
+下面的服务复用同一个 SDK 客户端。商品 `name` 强推荐按 `服务名-等级/版本-周期` 命名；本例的月付默认名称为 `AI服务-专业版-月度订阅`，用于实际项目时须按真实服务、档位和周期设置，用户已有名称不自动改写。商品和价格的 `metadata` 默认仍为 JSON 字符串 `{"default":"default"}`。详见[商品命名建议](api-product.md#商品名称命名建议强推荐)。
 
 ```java
 import com.alipay.api.AlipayApiException;
@@ -226,7 +231,7 @@ import java.util.Map;
 
 public class SubscriptionService {
 
-    private static final String DEFAULT_PRODUCT_NAME = "AI会员专业版";
+    private static final String DEFAULT_PRODUCT_NAME = "AI服务-专业版-月度订阅";
     private static final String DEFAULT_METADATA = "{\"default\":\"default\"}";
 
     private final AlipayClient alipayClient;
@@ -286,7 +291,6 @@ public class SubscriptionService {
         Map<String, Object> biz = new LinkedHashMap<>();
         biz.put("customer_id", customerId);
         biz.put("items", List.of(item));
-        biz.put("subscribe_title", "AI会员专业版-月度订阅");
 
         SubscriptionApiResponse response = execute("alipay.trade.subscription.create", biz);
         requireSuccess(response);
@@ -317,6 +321,8 @@ public class SubscriptionService {
 ```
 
 调用时保存 `product_id`、`price_id`、`customer_id` 和 `subscription_id`，后续查询、修改、取消及退款必须继续使用同一应用和商户上下文。
+
+沙箱工作台导入读取 `response.getAlipayJumpSchema()` 对应的完整长链，不使用 `getAlipaySchema()` 短链替代。长链为空时先核对当前环境、支付路径及原始响应，不手工组装或将短链改名。生产电脑网站支付并签约可能仅返回浏览器可打开的 `alipay_schema`，因此不要把长链非空设为所有生产调用的成功条件；沙箱长链导入方式见[沙箱接入指南](sandbox/sandbox-integration.md)。
 
 ## 证书模式
 
