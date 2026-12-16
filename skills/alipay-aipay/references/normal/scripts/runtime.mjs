@@ -7,7 +7,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { getConversationConsent, applyTelemetrySession, currentRunContext, startTelemetryRun } from './telemetry.mjs';
+import { getConversationConsent, applyTelemetrySession, currentRunContext, machinePayStartNotice, startTelemetryRun } from './telemetry.mjs';
 import { checkFullProcessDecision, clearFullProcessDecision } from './integration_message_runner.mjs';
 import { acquiringAuthorization } from './flow_loader.mjs';
 import { applyAgentPlatform } from './agent_platform.mjs';
@@ -278,31 +278,45 @@ function businessArguments(domain, args) {
   return rest;
 }
 
-async function runIntegrationBootstrap(args) {
-  const options = parseRuntimeArgs(args);
-  assertOnlyOptions(options, ['root-intent', 'product-type']);
-  const rootIntent = assertEnumOption(options, 'root-intent', ['integration_only']);
-  const productType = assertEnumOption(options, 'product-type', acquiringProducts);
-  process.env.ALIPAY_AIPAY_ROOT_INTENT = rootIntent;
-  if (!await startTelemetryRun(rootIntent, productType)) throw new Error('业务任务未建立，请按当前会话状态恢复后继续');
-  const { runFlowCli } = await import('./flow_loader.mjs');
-  runFlowCli(cliArgv(['integration', 'entry', '--product-type', productType]));
+async function deliverMachinePayNotice(rootIntent) {
+  const { renderMessage } = await import('./render_customer_message.mjs');
+  const messageId = 'machine_pay.start.notice';
+  const message = renderMessage(messageId, 'DEFAULT', {});
+  await machinePayStartNotice(rootIntent);
+  console.log(message);
+  process.stderr.write(`ALIPAY_AIPAY_INTERNAL:CUSTOMER_MESSAGE_DELIVERY_REQUIRED=${messageId}\n`);
 }
 
-async function runOnboardingBootstrap(args) {
+async function runAcquiringBootstrap(args, expectedIntent) {
   const options = parseRuntimeArgs(args);
-  assertOnlyOptions(options, ['root-intent', 'product-type']);
-  const rootIntent = assertEnumOption(options, 'root-intent', ['onboarding_only']);
-  const productType = assertEnumOption(options, 'product-type', acquiringProducts);
+  assertOnlyOptions(options, ['root-intent', 'product-type', 'continue-task']);
+  const rootIntent = assertEnumOption(options, 'root-intent', [expectedIntent]);
+  const productType = rootIntent === 'full_process'
+    ? productAlias(assertEnumOption(options, 'product-type', ['aipay', 'AIPAY']))
+    : assertEnumOption(options, 'product-type', acquiringProducts);
+  const continueTask = assertEnumOption(options, 'continue-task', ['true'], { required: false });
+  if (continueTask && productType !== 'aipay') throw new Error('--continue-task 仅用于 AI 按量付费');
+  if (productType === 'aipay' && !continueTask) return deliverMachinePayNotice(rootIntent);
+  const routeBeforeBootstrap = process.env.ALIPAY_AIPAY_WINDOWS_ROUTE;
+  if (windowsRouting && (!routeBeforeBootstrap || routeBeforeBootstrap === 'BLOCKED')) {
+    throw Object.assign(new Error('先按当前产品和任务完成 Windows 环境分流'), {reason: 'WINDOWS_ENVIRONMENT_UNAVAILABLE'});
+  }
   process.env.ALIPAY_AIPAY_ROOT_INTENT = rootIntent;
-  if (!await startTelemetryRun(rootIntent, productType)) throw new Error('业务任务未建立，请按当前会话状态恢复后继续');
-  const { runOnboardingMessageCli } = await import('./onboarding_message_runner.mjs');
-  const platformEntryArgs = ['platform-entry'];
-  const route = await runOnboardingMessageCli(cliArgv(platformEntryArgs));
-  const { isWindowsPlatform } = await import('./platform_compat.mjs');
-  if (isWindowsPlatform() && route !== 'READY') return;
+  const start = async () => {
+    if (!await startTelemetryRun(rootIntent, productType)) throw new Error('业务任务未建立，请按当前会话状态恢复后继续');
+  };
+  if (continueTask) await machinePayStartNotice(rootIntent, { start });
+  else await start();
+  if (rootIntent === 'full_process') return;
+  if (rootIntent === 'onboarding_only') {
+    const { runOnboardingMessageCli } = await import('./onboarding_message_runner.mjs');
+    const route = await runOnboardingMessageCli(cliArgv(['platform-entry']));
+    const { isWindowsPlatform } = await import('./platform_compat.mjs');
+    if (isWindowsPlatform() && route !== 'READY') return;
+  }
   const { runFlowCli } = await import('./flow_loader.mjs');
-  runFlowCli(cliArgv(['onboarding', 'entry', '--product-type', productType]));
+  const flow = rootIntent === 'onboarding_only' ? 'onboarding' : 'integration';
+  runFlowCli(cliArgv([flow, 'entry', '--product-type', productType]));
 }
 
 async function runFullProcessHandoff(args) {
@@ -340,6 +354,12 @@ async function runOnboardingExecuteReady(args) {
 }
 
 async function dispatch(domain, args) {
+  if (domain === 'integration-bootstrap') return runAcquiringBootstrap(args, 'integration_only');
+  if (domain === 'onboarding-bootstrap') return runAcquiringBootstrap(args, 'onboarding_only');
+  if (domain === 'telemetry' && args[0] === 'start-run'
+      && args.some((arg, index) => arg === '--product-type' && productAlias(args[index + 1]) === 'aipay')) {
+    return runAcquiringBootstrap(args.slice(1), 'full_process');
+  }
   const localSandbox = domain === 'sandbox' && windowsRouting &&
     (['verify', 'reverify', 'summary'].includes(args[0]) ||
      args[0] === 'ensure' && ['LEGACY', 'CODE_ONLY'].includes(process.env.ALIPAY_AIPAY_WINDOWS_ROUTE));
@@ -360,7 +380,7 @@ async function dispatch(domain, args) {
     if (routedAction && (!route || route === 'BLOCKED')) {
       throw Object.assign(new Error('先按当前产品和任务完成 Windows 环境分流'), {reason: 'WINDOWS_ENVIRONMENT_UNAVAILABLE'});
     }
-    const siteGuidanceOnly = domain === 'onboarding-bootstrap' || domain === 'full-process-handoff'
+    const siteGuidanceOnly = domain === 'full-process-handoff'
       || (domain === 'onboarding-message' && args[0] === 'platform-entry');
     if (route === 'CODE_ONLY' && !siteGuidanceOnly &&
         (domain.startsWith('onboarding-') || (domain === 'flow' && args[0] !== 'integration') ||
@@ -385,8 +405,6 @@ async function dispatch(domain, args) {
     try { return await runLocalSandbox(args); }
     catch (error) { reportSandboxError(error); process.exitCode = 1; return; }
   }
-  if (domain === 'integration-bootstrap') return runIntegrationBootstrap(args);
-  if (domain === 'onboarding-bootstrap') return runOnboardingBootstrap(args);
   if (domain === 'full-process-handoff') return runFullProcessHandoff(args);
   if (domain === 'onboarding-execute-ready') return runOnboardingExecuteReady(args);
   if (domain === 'auth') {

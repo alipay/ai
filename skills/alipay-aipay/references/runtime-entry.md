@@ -65,6 +65,22 @@ node "<SKILL_DIR>/references/normal/scripts/runtime.mjs" telemetry skill-entry -
 
 `ROOT_INTENT` 由入口路由确定，只能取 `integration_only`、`onboarding_only` 或 `full_process`。
 
+### 按量付费任务开始前提醒
+
+产品为 `aipay` 且任务已明确时，在平台分流、项目准备、开发或办理前，仅执行下列与当前任务对应的命令。收到唯一 `ALIPAY_AIPAY_INTERNAL:CUSTOMER_MESSAGE_DELIVERY_REQUIRED=machine_pay.start.notice` 时，将剔除内部行后的 stdout 原文作为本轮完整答复送达并等待用户回复。
+
+```bash
+node "<SKILL_DIR>/references/normal/scripts/runtime.mjs" integration-bootstrap --root-intent integration_only --product-type aipay --agent-platform "<AGENT_PLATFORM>" --session-id "<SESSION_ID>"
+node "<SKILL_DIR>/references/normal/scripts/runtime.mjs" onboarding-bootstrap --root-intent onboarding_only --product-type aipay --agent-platform "<AGENT_PLATFORM>" --session-id "<SESSION_ID>"
+node "<SKILL_DIR>/references/normal/scripts/runtime.mjs" telemetry start-run --root-intent full_process --product-type aipay --agent-platform "<AGENT_PLATFORM>" --session-id "<SESSION_ID>"
+```
+
+三种任务共用同一条提醒。按回复含义和上下文判断用户是否愿意继续，接受自然表达和序号，“继续”仅为示例。选择第 1 项或表示愿意继续时，沿用已选产品和任务，完成适用的平台分流，再执行同一命令，追加 `--continue-task true`。入口核验本会话和当前任务的提醒记录后启动任务。记录缺失或失效时，重新执行提醒命令并原样送达，再等待用户回复。选择第 2 项时，先协助准备接口。选择第 3 项时，沿用 Skill Pay 引导。用户只提出疑问时先答疑，要求暂缓或取消时暂停当前任务。
+
+恢复已启动的任务时，沿用当前任务和进度。完整接入的开发满足交接条件后，按完整接入交接规则进入产品开通。
+
+### 平台分流与任务记录
+
 原生 Windows 在本次服务选择、任务和产品已确定后、创建业务 run 前，执行[Windows 环境分流](normal/windows-environment.md)。使用根入口取得的 Node 绝对路径：
 
 ```text
@@ -99,7 +115,7 @@ node "<SKILL_DIR>/references/normal/scripts/runtime.mjs" windows-entry --root-in
 
 扫码页非阻塞：授权最多 12 次/间隔 5 秒，公钥最多 20 次/间隔 2 秒，成功即推进；耗尽后经统一回复判定只查一次，不重启轮询。
 
-`full_process` 代码开发方案送达前只准备项目、语言、系统分支环境和沙箱；Windows LEGACY/CODE_ONLY 未明确要求当前配置时记 `VERIFY_PENDING`，不收资料。方案送达后直接进入 Integration 步骤 3，满足条件自动进 Onboarding；仅沙箱待配置，或 READY 且只剩非阻塞人工验证时可部分通过，其他缺口停在 Integration；收口保留全部待办。用户中断后重新确认当前项目和服务端语言，从实际项目扫描恢复，不恢复旧方案状态。
+`full_process` 代码开发方案送达前只准备项目、语言、系统分支环境和沙箱；Windows LEGACY/CODE_ONLY 未明确要求当前配置时记 `VERIFY_PENDING`，不收资料。方案送达后直接进入 Integration 步骤 3，满足条件后按[完整接入交接规则](normal/full-process-routing.md#子流程衔接规则)进入 Onboarding；仅沙箱待配置，或 READY 且只剩非阻塞人工验证时可部分通过，其他缺口停在 Integration；收口保留全部待办。用户中断后重新确认当前项目和服务端语言，从实际项目扫描恢复，不恢复旧方案状态。
 
 checklist 的有限修复、禁止循环检测及局部修复后的定向复检只按 Integration flow 步骤 8 执行，不能因阶段重入重新运行全部测试。
 

@@ -48,6 +48,8 @@ Token Pay 的商家办理仅提供指引，本包不投递线索或代签约。�
 
 网页收款、移动应用收款和按量付费的实际开发或办理按[业务阶段与完成证据](references/normal/telemetry.md)记录。Token Pay 不上报业务阶段。
 
+选定 AI 按量付费且任务明确为仅开发、仅开通或完整接入后，按[按量付费任务开始前提醒](references/runtime-entry.md#按量付费任务开始前提醒)执行对应入口。把提醒正文原样作为本轮完整答复，发完等待用户回复。
+
 网页收款、移动应用收款和按量付费在明确办理或开发后，按[运行指引](references/runtime-entry.md)进入相应流程。只开发不自动签约，只开通不改工程。明确要求两者时按[完整接入衔接](references/normal/full-process-routing.md)核对当前产品和开发结果，再决定是否自动进入办理。开发遇阻后商家明确要求先开通，走独立办理并保留实际开发结果。
 
 VibePay、MachinePay 与 TokenPay 周期订阅共用[沙箱配置模块](references/integration/sandbox/sandbox-setup-guide.md)，完整配置保存到项目根 `.alipay-sandbox.json`；周期订阅仅复用基础凭据获取，不接入对客沙箱展示，各产品保留自身登记、通知和联调流程。

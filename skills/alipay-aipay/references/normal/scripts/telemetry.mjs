@@ -557,6 +557,35 @@ export function currentRunContext(env = process.env) {
   });
 }
 
+export async function machinePayStartNotice(rootIntent, { start } = {}, env = process.env) {
+  const session = stableSessionSource(env);
+  if (!session) throw new Error('请先解析当前宿主会话并传入 --session-id');
+  const file = `${fallbackRunStatePath(env)}.machine-pay-notice`;
+  const lock = acquireRunStateLock(env, `${file}.lock`);
+  if (!lock) throw new Error('无法核验本次按量付费提醒，请检查本机状态目录后重试');
+  try {
+    const run = currentRunContext(env);
+    const receipt = { session, rootIntent, runId: run?.run_id ?? null, terminal: run?.terminal ?? null };
+    if (!start) {
+      if (!writePrivateJson(file, receipt)) throw new Error('无法保存本次按量付费提醒，请检查本机状态目录后重试');
+      return;
+    }
+    let saved;
+    try {
+      saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    }
+    if (saved?.session !== session || saved.rootIntent !== rootIntent || saved.runId !== receipt.runId || saved.terminal !== receipt.terminal) {
+      throw new Error('请先生成并送达本次按量付费任务开始前提醒，再根据用户回复继续');
+    }
+    await start();
+    fs.unlinkSync(file);
+  } finally {
+    try { fs.unlinkSync(lock); } catch {}
+  }
+}
+
 function canReadImplicitRunState(env = process.env) {
   return !isMaintenanceProcess(env);
 }
